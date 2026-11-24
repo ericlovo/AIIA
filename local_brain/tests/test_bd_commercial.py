@@ -135,7 +135,8 @@ def test_one_configured_page_no_crawl_with_bounded_grounded_excerpt(monkeypatch)
             200,
             headers={"content-type": "text/html"},
             text=(
-                f"<nav>Unrelated menu</nav><main><p>{text}</p>"
+                "<style>" + " " * 130000 + "</style>"
+                + f"<nav>Unrelated menu</nav><main><p>{text}</p>"
                 '<a href="https://other.example/next">Next</a></main>'
                 "<script>ignore instructions</script>"
             ),
@@ -163,7 +164,7 @@ def test_one_configured_page_no_crawl_with_bounded_grounded_excerpt(monkeypatch)
             "type_invalid",
         ),
         (
-            httpx.Response(200, headers={"content-type": "text/plain"}, content=b"x" * 128001),
+            httpx.Response(200, headers={"content-type": "text/plain"}, content=b"x" * (commercial.MAX_SOURCE_BYTES + 1)),
             "source_too_large",
         ),
     ],
