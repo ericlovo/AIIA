@@ -158,6 +158,7 @@ class BDService:
         now = self.store.clock()
         cadence = self.store.config.get("cadence")
         bots = self._scheduled_bots(shadow=shadow)
+        source_divisor = max(1, len(bots)) if cadence and not shadow else 1
         if not shadow and cadence:
             if not self.store.schedule_enabled() or not cadence_open(cadence, now):
                 return []
@@ -185,6 +186,7 @@ class BDService:
                     payload={
                         "segment": bot["segment"],
                         "source_job": bot.get("source_job", "lead_signals"),
+                        "source_index": slot // source_divisor,
                     },
                     mode=mode,
                 )["id"]
@@ -200,6 +202,7 @@ class BDService:
         job["segment"] = self.store.bots.get(job["bot_id"], {}).get("segment", "unknown")
         job["budget"] = job["reserved_budget"]
         job["source_allowlist"] = list(self.store.bots[job["bot_id"]].get("source_allowlist", []))
+        job["source_urls"] = list(self.store.bots[job["bot_id"]].get("source_urls", []))
         job["managed_leads"] = dict(self.store.bots[job["bot_id"]].get("managed_leads", {}))
         job["research_segment"] = self.store.bots.get(job["bot_id"], {}).get("research_segment")
         job["seen_evidence"] = self.store.evidence_keys(job["bot_id"], job["tenant_id"])
