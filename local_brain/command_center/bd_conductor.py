@@ -147,6 +147,7 @@ class BDConductor:
                 "pe-technical-diligence",
                 "alumni-associations",
                 "client-bd",
+                "commercial-openings",
             }:
                 raise ValueError("Unknown research segment")
             if "research_segment" in bot and (
@@ -156,6 +157,7 @@ class BDConductor:
                     "healthcare",
                     "pe-technical-diligence",
                     "alumni-associations",
+                    "commercial-openings",
                 }
             ):
                 raise ValueError("Unknown client research_segment")
@@ -203,6 +205,13 @@ class BDConductor:
                     pass
                 else:
                     raise ValueError("source_allowlist cannot contain IP addresses")
+            if (
+                bot.get("research_segment", bot["segment"]) == "commercial-openings"
+                and cfg["mode"] == "live"
+            ) or "source_urls" in bot:
+                from .bd_commercial import validate_source_urls
+
+                validate_source_urls(bot.get("source_urls"), hosts)
             schedule = bot.get("schedule")
             if not isinstance(schedule, dict) or not isinstance(schedule.get("enabled"), bool):
                 raise ValueError("Bot schedule.enabled must be boolean")

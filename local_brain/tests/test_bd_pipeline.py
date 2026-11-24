@@ -416,7 +416,7 @@ def managed_transport(monkeypatch, handler):
     from local_brain.egress import EgressDecision
 
     async def allow(tool, server):
-        assert (tool, server) == ("web.fetch", "managed-leads.vercel.app")
+        assert (tool, server) == ("managed_leads.read", "managed-leads.vercel.app")
         return EgressDecision(True, "test")
 
     client = httpx.AsyncClient
