@@ -8,7 +8,12 @@ schedule_enabled flag still gate execution.
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-RESEARCH_SEGMENTS = {"healthcare", "pe-technical-diligence", "alumni-associations"}
+RESEARCH_SEGMENTS = {
+    "healthcare",
+    "pe-technical-diligence",
+    "alumni-associations",
+    "commercial-openings",
+}
 WEEKDAY_KEYS = {"start_hour", "end_hour", "interval_seconds"}
 NEXT_QUERY = {
     "no_new_evidence": (
