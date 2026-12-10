@@ -8,6 +8,14 @@ All notable changes to AIIA are documented here. This project adheres to
 
 ### Changed
 
+- **BD suppression matching strips generic org-type words.** Candidate and
+  suppressed organization names drop leading/trailing tokens such as
+  government, department, board, and legal suffixes, and treat `County of
+  Example` as `Example County`, so civic and corporate variants match the
+  same core name. A one-token core still matches only an identical core
+  (`Northwind` does not match `Northwind Foods`). See
+  [docs/BD-ICP.md](docs/BD-ICP.md).
+
 - **BD conductor yield without extra Jev spend.** Qwen pre-screens up to eight
   unseen RSS items in a job, ranks gap-clear evidence, and sends only the best
   item to Jev (still one Jev call per job). Budget days use America/Chicago
@@ -17,8 +25,26 @@ All notable changes to AIIA are documented here. This project adheres to
   persist organization, headline, URL, quote, and Jev scores on the snapshot.
   Kill switch, review gates, and withhold thresholds are unchanged.
 
+- **BD measured call and seconds reserves.** Daily call and seconds
+  reservations now default to a measured estimate (3 calls, 60s, with safety
+  floors) instead of the full 6-call / 120s job caps, so 20 weekday cadence
+  jobs fit the default per-bot limits (60 calls, 1800s, 50,000 tokens).
+  `call_reserve_mode` / `seconds_reserve_mode` of `job_cap` restore the old
+  flat debit. Per-job in-run ceilings stay `job_budget`. Snapshot
+  `budget_policy` describes the measured reserves. Kill switch, review gates,
+  and withhold thresholds are unchanged.
+
 ### Fixed
 
+- **BD conductor discovery starved and over-constrained its own search.** The
+  seen-evidence filter now runs before the eight-item screen cap, so reviewed
+  headlines no longer hide older unseen ones behind `no_new_evidence`. With a
+  private ICP, the query rotates `geography`, `geography+buyers` and
+  `geography+sectors` per completed job instead of requiring every group at
+  once, and long term lists drop whole terms instead of being cut mid-group
+  (which produced an unbalanced query and silently lost geography). The
+  `public_sources` step event records the variant label. Still one Jev call per
+  job; budgets, thresholds, egress gates and review gates are unchanged.
 - **Studio morning-note latency.** `GET /api/studio/morning-note` now serves the
   last stored payload from a 5-minute in-process TTL cache with
   stale-while-revalidate, so Command Center clients are not blocked on
