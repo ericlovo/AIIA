@@ -6,6 +6,14 @@ All notable changes to AIIA are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Security
+
+- **Raise Jinja2 to 3.1.6 and refresh the dashboard lockfile.** The Python
+  floor is now `Jinja2>=3.1.6,<4.0.0` (sandbox and cache CVEs in 3.1.2-3.1.5).
+  `dashboard/package-lock.json` picks up Vite 8.4.2 and the remaining
+  `npm audit` patches. Production dashboard dependencies were already clean;
+  the lockfile refresh also clears the remaining dev-only findings.
+
 ### Changed
 
 - **BD suppression matching strips generic org-type words.** Candidate and
