@@ -2640,10 +2640,7 @@ def _lead_line(
     count = len(decisions)
     if count == 0:
         return ""
-    if count == 1:
-        line = "1 decision needs you"
-    else:
-        line = f"{count} decisions need you"
+    line = "1 decision needs you" if count == 1 else f"{count} decisions need you"
     if previous_keys:
         new = sum(1 for item in decisions if item.key not in previous_keys)
         if new:
@@ -3215,10 +3212,7 @@ def build_slack_digest(
     last_heading = ""
     for index, (heading, unique) in enumerate(nonempty):
         later = len(nonempty) - index - 1
-        if heading == "Decisions":
-            cap = len(unique)
-        else:
-            cap = min(len(unique), max(0, remaining - later))
+        cap = len(unique) if heading == "Decisions" else min(len(unique), max(0, remaining - later))
         heading_line = f"*{heading}*"
         if len(unique) > 1:
             heading_line += f" · {len(unique)} total"
