@@ -55,6 +55,11 @@ function Packet({ packet, busy, disabled, onDecide }: {
       <p className="desk-kicker">Awaiting review</p>
       <h2>{packet.organization}</h2>
       {packet.summary && <p className="desk-summary">{packet.summary}</p>}
+      {packet.offer_fit?.offer && <div className="desk-offer-fit">
+        <h3>Offer fit</h3>
+        <p><strong>{packet.offer_fit.offer}</strong></p>
+        {packet.offer_fit.reason && <p>{packet.offer_fit.reason}</p>}
+      </div>}
       <div className="desk-source">
         <h3>Source evidence</h3>
         {packet.source_quote ? <blockquote>{packet.source_quote}</blockquote> : <p>No source passage recorded.</p>}

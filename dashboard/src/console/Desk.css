@@ -24,6 +24,10 @@
 .desk-packet-layout { display: grid; grid-template-columns: minmax(0,2.2fr) minmax(13rem,1fr); gap: 18px; align-items: start; }
 .desk-packet, .desk-empty, .desk-confirm { padding: clamp(18px,3.5vw,36px); border: 1px solid var(--rule); border-radius: 12px; background: #fffef9; overflow-wrap: anywhere; }
 .desk-summary { margin-top: 10px; color: var(--muted); max-width: 64ch; }
+.desk-offer-fit { margin: 16px 0 0; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 8px; background: #eff3e8; }
+.desk-offer-fit h3 { margin: 0 0 6px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.desk-offer-fit p { margin: 0; }
+.desk-offer-fit p + p { margin-top: 6px; color: var(--muted); }
 .desk-source { margin: 22px 0 12px; }
 .desk-source h3, .desk-run h4 { font-weight: 620; font-size: 14px; }
 .desk-source blockquote { margin: 8px 0 0; border-left: 3px solid #7f9e78; background: #eff3e8; padding: 12px 16px; white-space: pre-wrap; font: 18px/1.5 var(--serif); }

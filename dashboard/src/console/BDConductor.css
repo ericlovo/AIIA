@@ -46,7 +46,8 @@
 .bd-section-heading h2 span { margin-left:6px; background: var(--glass-inset); border-radius:10px; padding:1px 7px; font-size:12px}
 .bd-section-heading label { font-size:12px; color: var(--glass-muted)}
 .bd-section-heading select { font-size:12px; margin-left:6px; min-height:36px}
-.bd-lanes { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:30px}
+.bd-lanes { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin-bottom:30px}
+.bd-offer-fit { background: var(--glass-inset); border-radius:6px; padding:8px 10px; color: var(--glass-muted); }
 .bd-lane { background: var(--glass-panel); border:1px solid var(--glass-border); border-top:3px solid var(--glass-border); border-radius:9px; padding:16px; min-width:0}
 .bd-lane.selected { outline:2px solid var(--glass-border); outline-offset:2px}
 .bd-lane h3 { min-height:26px}

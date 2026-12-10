@@ -40,7 +40,14 @@ def test_shadow_dedup_snapshot_and_kill_resume(route_app):
         snapshot = client.get("/api/bd/snapshot").json()
         assert snapshot["mode"] == "replay"
         assert snapshot["schedule_enabled"] is False
-        assert len(snapshot["bots"]) == 4
+        assert len(snapshot["bots"]) == 5
+        assert {bot["id"] for bot in snapshot["bots"]} >= {
+            "healthcare",
+            "srg-healthcare",
+        }
+        srg_lane = next(bot for bot in snapshot["bots"] if bot["id"] == "srg-healthcare")
+        assert srg_lane["enabled"] is False
+        assert srg_lane["tenant_id"] == "synthetic-srg-healthcare"
         assert "lease_token" not in json.dumps(snapshot)
         assert client.post("/api/bd/kill-switch", json={"enabled": True}).json()["kill_switch"]
         assert client.post("/api/bd/shadow", json={}).status_code == 409

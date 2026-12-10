@@ -87,6 +87,21 @@
         "market_news",
         "lead_signals"
       ]
+    },
+    {
+      "id": "srg-healthcare",
+      "name": "Health-tech vendor research",
+      "segment": "srg-healthcare",
+      "tenant_id": "synthetic-srg-healthcare",
+      "enabled": false,
+      "kind": "segment",
+      "schedule": {
+        "enabled": false,
+        "interval_seconds": 3600
+      },
+      "sources": [
+        "google_news_rss"
+      ]
     }
   ],
   "bot_daily_budget": {

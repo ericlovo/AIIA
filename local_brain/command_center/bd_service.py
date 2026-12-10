@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 import uuid
 from contextlib import suppress
 from datetime import datetime, timezone
@@ -19,6 +20,7 @@ from .bd_cadence import (
 )
 from .bd_conductor import BDConductor, LeaseLost
 from .bd_icp import SUPPRESSED_REASON, load_bot_profile
+from .bd_lanes import YIELD_KEYS, empty_yield, lane_source_status, public_offer_fit
 
 logger = logging.getLogger(__name__)
 
@@ -204,6 +206,9 @@ class BDService:
         job["research_segment"] = self.store.bots.get(job["bot_id"], {}).get("research_segment")
         job["seen_evidence"] = self.store.evidence_keys(job["bot_id"], job["tenant_id"])
         job["query_rotation"] = self.store.research_runs(job["bot_id"], job["tenant_id"])
+        bot_record = self.store.bots.get(job["bot_id"]) or {}
+        if bot_record.get("icp_dir"):
+            job["bot_icp_dir"] = bot_record["icp_dir"]
         if self.store.config.get("icp_dir"):
             job["icp_dir"] = self.store.config["icp_dir"]
 
@@ -415,6 +420,26 @@ class BDService:
             and packet.get("review_status") == "human_review_required"
             and local_day(packet.get("created_at")) == today
         )
+        lanes = {}
+        for bot in raw["bots"]:
+            bot_id = bot["id"]
+            counts = empty_yield()
+            public = [job for job in public_today.values() if job.get("bot_id") == bot_id]
+            counts["proposed"] = sum(job.get("research_outcome") == "supported" for job in public)
+            counts["inconclusive"] = sum(
+                job.get("research_outcome") == "inconclusive" for job in public
+            )
+            counts["rejected"] = sum(job.get("research_outcome") == "rejected" for job in public)
+            counts["failed"] = sum(
+                job["state"] == "failed" and job.get("bot_id") == bot_id for job in today_jobs
+            )
+            counts["accepted"] = sum(
+                packet.get("bot_id") == bot_id
+                and packet.get("review_status") == "research_next"
+                and local_day(packet.get("created_at")) == today
+                for packet in packets
+            )
+            lanes[bot_id] = {**counts, "enabled": bool(bot.get("enabled"))}
         return {
             "day": today,
             "timezone": zone_name,
@@ -425,6 +450,7 @@ class BDService:
             ),
             "failed": failed,
             "awaiting_human_review": awaiting,
+            "lanes": lanes,
         }
 
     def snapshot(self):
@@ -455,7 +481,12 @@ class BDService:
                 for item in (job.get("result") or {}).get("withheld") or []:
                     if isinstance(item, dict) and item.get("reason") == SUPPRESSED_REASON:
                         suppressed_today += 1
-            profile = load_bot_profile(bot["id"], config=self.store.config)
+            profile = load_bot_profile(
+                bot["id"],
+                tenant_id=bot.get("tenant_id"),
+                config=self.store.config,
+                bot=bot,
+            )
             bots.append(
                 {
                     **{
@@ -471,6 +502,10 @@ class BDService:
                     "budgets": budget("bot:" + bot["id"], self.store.config["bot_daily_budget"]),
                     **profile.public_fields(),
                     "suppressed_withholds_today": suppressed_today,
+                    "yield_today": empty_yield(),
+                    "sources": lane_source_status(
+                        bot, news_enabled=os.getenv("AIIA_NEWS_ENABLED") == "1"
+                    ),
                 }
             )
         jobs = []
@@ -667,6 +702,10 @@ class BDService:
                 "last_event_at": iso(provider_events[-1]["timestamp"]) if provider_events else None,
                 "latency_ms": sum(measured) / len(measured) if measured else None,
             }
+        summary = self._daily_summary(raw, jobs, packets)
+        for bot in bots:
+            row = (summary.get("lanes") or {}).get(bot["id"]) or empty_yield()
+            bot["yield_today"] = {key: int(row.get(key, 0) or 0) for key in YIELD_KEYS}
         return {
             "mode": raw["mode"],
             "schedule_enabled": raw["schedule_enabled"],
@@ -674,7 +713,7 @@ class BDService:
             "status_banner": status_banner(
                 raw["kill_switch"], raw["schedule_enabled"], job_counts["running"] > 0
             ),
-            "daily_summary": self._daily_summary(raw, jobs, packets),
+            "daily_summary": summary,
             "kill_switch": raw["kill_switch"],
             "bots": bots,
             "jobs": jobs,
@@ -761,4 +800,5 @@ class BDService:
             "signals": strings("signals"),
             "insights": strings("insights"),
             "summary": packet.get("summary", ""),
+            "offer_fit": public_offer_fit(packet.get("offer_fit")),
         }

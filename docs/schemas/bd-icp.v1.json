@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aiia.local/schemas/bd-icp.v1.json",
+  "title": "BD private ICP profile v1",
+  "type": "object",
+  "required": [
+    "version",
+    "customer",
+    "bot_ids",
+    "updated",
+    "source",
+    "buyer_types",
+    "employer_sectors",
+    "employer_size",
+    "geography",
+    "products",
+    "channels",
+    "signals",
+    "stages_note"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+    "customer": { "type": "string", "minLength": 1 },
+    "bot_ids": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Exactly one bot id. Multi-bot files are skipped so lanes cannot share a suppression list."
+    },
+    "tenant_id": { "type": "string", "minLength": 1 },
+    "tenant_ids": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "updated": { "type": "string", "minLength": 1 },
+    "source": { "type": "string", "minLength": 1 },
+    "buyer_types": {
+      "type": "object",
+      "required": ["hot", "downweight"],
+      "properties": {
+        "hot": { "type": "array", "items": { "type": "string" } },
+        "downweight": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "employer_sectors": { "type": "array", "items": { "type": "string" } },
+    "employer_size": { "type": "string", "minLength": 1 },
+    "geography": {
+      "type": "object",
+      "required": ["priority_1", "priority_2", "lower"],
+      "properties": {
+        "priority_1": { "type": "array", "items": { "type": "string" } },
+        "priority_2": { "type": "array", "items": { "type": "string" } },
+        "lower": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "products": { "type": "object" },
+    "channels": {
+      "type": "object",
+      "required": ["treat_as", "known"],
+      "properties": {
+        "treat_as": { "type": "string", "minLength": 1 },
+        "known": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "signals": { "type": "array", "items": { "type": "string" } },
+    "stages_note": { "type": "string", "minLength": 1 },
+    "query_families": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "terms"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "label": { "type": "string", "minLength": 1 },
+          "terms": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+        }
+      }
+    },
+    "offers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "triggers"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "triggers": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

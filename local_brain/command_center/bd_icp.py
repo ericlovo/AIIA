@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
 
+from .bd_lanes import DEFAULT_QUERY_FAMILIES, SRG_HEALTHCARE
+
 logger = logging.getLogger(__name__)
 
 ENV_ICP_DIR = "AIIA_BD_ICP_DIR"
@@ -76,6 +78,21 @@ def resolve_icp_dir(directory=None, config=None):
         if isinstance(configured, str) and configured.strip():
             return Path(configured).expanduser()
     return default_icp_dir()
+
+
+def resolve_lane_folder(bot_id, *, directory=None, config=None, bot=None):
+    """Folder that holds this lane's ICP and suppression files.
+
+    A per-bot `icp_dir` is the private folder itself (files live there, not in
+    a nested bot-id directory) so two lanes never share or merge files. The
+    shared root (`AIIA_BD_ICP_DIR` / roster `icp_dir` / default) still uses
+    `<root>/<bot_id>/`.
+    """
+    if isinstance(bot, dict):
+        lane = bot.get("icp_dir")
+        if isinstance(lane, str) and lane.strip():
+            return Path(lane).expanduser()
+    return resolve_icp_dir(directory, config) / bot_id
 
 
 def _has_distinguishing_token(tokens):
@@ -285,14 +302,37 @@ def _fit_group(terms, limit):
     return _or_group(kept)
 
 
-def query_variants(profile):
+def _family_variants(families):
+    if not isinstance(families, (list, tuple)):
+        return []
+    variants = []
+    for family in families:
+        if not isinstance(family, dict):
+            continue
+        label = family.get("id")
+        if not isinstance(label, str) or not label.strip():
+            continue
+        group = _fit_group(_strings(family.get("terms"), 8), QUERY_EXTRA_LIMIT)
+        if group:
+            variants.append((label.strip(), group))
+    return variants
+
+
+def query_variants(profile, segment=None):
     """Google News extras as (label, terms) variants, rotated one per run.
 
-    Requiring hot buyers, sectors and geography together in one query matches
-    almost nothing, so priority geography stays in every variant and buyers or
+    Trigger-family lanes (srg-healthcare) rotate query_families from the ICP,
+    or the shipped default families when no ICP is loaded. Other lanes keep
+    geography / buyers / sectors: requiring all three together matches almost
+    nothing, so priority geography stays in every variant and buyers or
     sectors refine it one at a time. No profile yields the single base variant.
     """
     icp = profile.icp if isinstance(profile, BotIcpProfile) else None
+    families = _family_variants(icp.get("query_families") if isinstance(icp, dict) else None)
+    if not families and segment == SRG_HEALTHCARE:
+        families = _family_variants(DEFAULT_QUERY_FAMILIES)
+    if families:
+        return families
     if not icp:
         return [("base", "")]
     buyers = icp.get("buyer_types") if isinstance(icp.get("buyer_types"), dict) else {}
@@ -386,6 +426,25 @@ class BotIcpProfile:
             employer.append("size " + size.strip())
         if employer:
             lines.append("Employers: " + "; ".join(employer) + ".")
+        offers = icp.get("offers")
+        if isinstance(offers, list):
+            names = []
+            for item in offers[:8]:
+                if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"]:
+                    names.append(item["name"].strip())
+            if names:
+                lines.append("Offer fit lanes: " + "; ".join(names) + ".")
+        families = icp.get("query_families")
+        if isinstance(families, list):
+            labels = []
+            for item in families[:6]:
+                if not isinstance(item, dict):
+                    continue
+                label = item.get("label") or item.get("id")
+                if isinstance(label, str) and label.strip():
+                    labels.append(label.strip())
+            if labels:
+                lines.append("Trigger families: " + "; ".join(labels) + ".")
         text = " ".join(lines)
         if len(text) > limit:
             text = text[: limit - 3].rsplit(" ", 1)[0] + "..."
@@ -454,18 +513,77 @@ def _fail_closed_log(bot_id, error, key=None):
         logger.warning("BD ICP for bot %s failed closed: %s", bot_id, error)
 
 
-def _validate_icp(data, bot_id):
-    if data.get("version") != 1:
-        return "malformed_icp_profile", "version"
+def _lane_tenants(data):
+    if "tenant_ids" in data:
+        return data.get("tenant_ids"), "tenant_ids"
+    if "tenant_id" in data:
+        value = data.get("tenant_id")
+        return [value] if isinstance(value, str) else value, "tenant_id"
+    return None, None
+
+
+def _lane_owns_file(data, bot_id, tenant_id, error):
+    """A file belongs to exactly one bot; optional tenant must match this lane.
+
+    Multi-bot `bot_ids` are skipped, never merged, so one client's do-not-prospect
+    list cannot leak into another lane even if both files sit in one folder.
+    """
     bot_ids = data.get("bot_ids")
     if (
         not isinstance(bot_ids, list)
         or not bot_ids
         or any(not _nonempty_str(item) for item in bot_ids)
     ):
-        return "malformed_icp_profile", "bot_ids"
-    if bot_id not in bot_ids:
+        return error, "bot_ids"
+    if bot_ids != [bot_id]:
         return "skip", None
+    tenants, tenant_key = _lane_tenants(data)
+    if tenant_key is not None:
+        if not _str_list(tenants) or not tenants or any(not item.strip() for item in tenants):
+            return error, tenant_key
+        if tenant_id and tenant_id not in tenants:
+            return "skip", None
+    return "ok", None
+
+
+def _validate_query_families(data):
+    families = data.get("query_families")
+    if families is None:
+        return None
+    if not isinstance(families, list) or not families:
+        return "query_families"
+    for family in families:
+        if not isinstance(family, dict) or not _nonempty_str(family.get("id")):
+            return "query_families"
+        if not _str_list(family.get("terms")) or not family.get("terms"):
+            return "query_families"
+        if "label" in family and not _nonempty_str(family.get("label")):
+            return "query_families"
+    return None
+
+
+def _validate_offers(data):
+    offers = data.get("offers")
+    if offers is None:
+        return None
+    if not isinstance(offers, list) or not offers:
+        return "offers"
+    for offer in offers:
+        if not isinstance(offer, dict):
+            return "offers"
+        if not _nonempty_str(offer.get("id")) or not _nonempty_str(offer.get("name")):
+            return "offers"
+        if not _str_list(offer.get("triggers")) or not offer.get("triggers"):
+            return "offers"
+    return None
+
+
+def _validate_icp(data, bot_id, tenant_id=None):
+    if data.get("version") != 1:
+        return "malformed_icp_profile", "version"
+    owned, key = _lane_owns_file(data, bot_id, tenant_id, "malformed_icp_profile")
+    if owned != "ok":
+        return owned, key
     for key in ("customer", "updated", "source", "employer_size", "stages_note"):
         if not _nonempty_str(data.get(key)):
             return "malformed_icp_profile", key
@@ -508,21 +626,21 @@ def _validate_icp(data, bot_id):
         or not _str_list(channels.get("known"))
     ):
         return "malformed_icp_profile", "channels"
+    family_error = _validate_query_families(data)
+    if family_error:
+        return "malformed_icp_profile", family_error
+    offer_error = _validate_offers(data)
+    if offer_error:
+        return "malformed_icp_profile", offer_error
     return "ok", None
 
 
-def _validate_suppression(data, bot_id):
+def _validate_suppression(data, bot_id, tenant_id=None):
     if data.get("version") != 1:
         return "malformed_suppression_list", "version"
-    bot_ids = data.get("bot_ids")
-    if (
-        not isinstance(bot_ids, list)
-        or not bot_ids
-        or any(not _nonempty_str(item) for item in bot_ids)
-    ):
-        return "malformed_suppression_list", "bot_ids"
-    if bot_id not in bot_ids:
-        return "skip", None
+    owned, key = _lane_owns_file(data, bot_id, tenant_id, "malformed_suppression_list")
+    if owned != "ok":
+        return owned, key
     for key in ("customer", "reason", "updated"):
         if not _nonempty_str(data.get(key)):
             return "malformed_suppression_list", key
@@ -533,21 +651,29 @@ def _validate_suppression(data, bot_id):
     return "ok", None
 
 
-def load_bot_profile(bot_id, *, directory=None, config=None):
-    """Load matching ICP/suppression files. Never raises; never logs file bodies."""
+def load_bot_profile(bot_id, *, directory=None, config=None, tenant_id=None, bot=None):
+    """Load this lane's ICP/suppression files. Never raises; never logs file bodies.
+
+    Isolation is by bot id (and tenant when the file names one). Files whose
+    `bot_ids` list any other bot are skipped, not merged. Only one folder is
+    read: a per-bot `icp_dir`, or `<root>/<bot_id>/`.
+    """
     label = bot_id if isinstance(bot_id, str) else ""
     absent = BotIcpProfile(bot_id=label, status="absent")
     if not _valid_bot_id(bot_id):
         return absent
     try:
-        root = resolve_icp_dir(directory, config)
-        if not root.exists():
-            return absent
-        if not root.is_dir():
+        folder = resolve_lane_folder(bot_id, directory=directory, config=config, bot=bot)
+        if folder.exists() and not folder.is_dir():
             _fail_closed_log(bot_id, "unreadable_icp_dir")
             return BotIcpProfile(bot_id=bot_id, status="error", error="unreadable_icp_dir")
-        folder = root / bot_id
-        if not folder.is_dir():
+        if not folder.exists():
+            lane = bot.get("icp_dir") if isinstance(bot, dict) else None
+            if not (isinstance(lane, str) and lane.strip()):
+                root = resolve_icp_dir(directory, config)
+                if root.exists() and not root.is_dir():
+                    _fail_closed_log(bot_id, "unreadable_icp_dir")
+                    return BotIcpProfile(bot_id=bot_id, status="error", error="unreadable_icp_dir")
             return absent
         icp_files = sorted(path for path in folder.glob("*.icp.json") if path.is_file())
         suppression_files = sorted(
@@ -564,7 +690,7 @@ def load_bot_profile(bot_id, *, directory=None, config=None):
             if parsed is None:
                 _fail_closed_log(bot_id, "malformed_icp_profile")
                 return BotIcpProfile(bot_id=bot_id, status="error", error="malformed_icp_profile")
-            check, key = _validate_icp(parsed, bot_id)
+            check, key = _validate_icp(parsed, bot_id, tenant_id)
             if check == "skip":
                 continue
             if check != "ok":
@@ -580,7 +706,7 @@ def load_bot_profile(bot_id, *, directory=None, config=None):
                 return BotIcpProfile(
                     bot_id=bot_id, status="error", error="malformed_suppression_list"
                 )
-            check, key = _validate_suppression(parsed, bot_id)
+            check, key = _validate_suppression(parsed, bot_id, tenant_id)
             if check == "skip":
                 continue
             if check != "ok":

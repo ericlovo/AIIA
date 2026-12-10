@@ -2340,6 +2340,7 @@ Be specific and reference actual file names. Keep each point to 1-2 sentences.""
         repo_result = await asyncio.to_thread(
             daily_digest.collect_digest, source_timeout=DAILY_DIGEST_SOURCE_TIMEOUT_SECONDS
         )
+        bd_yield = await asyncio.to_thread(daily_digest.collect_bd_yield)
         tasks = [t for t in self.get_all_tasks() if t["task_id"] != "daily_digest"]
         shared = {
             "date": date,
@@ -2351,6 +2352,7 @@ Be specific and reference actual file names. Keep each point to 1-2 sentences.""
             "repo_evidence": repo_result.evidence,
             "inbox_items": inbox_items,
             "customer_evidence": repo_result.customer_evidence,
+            "bd_yield": bd_yield,
         }
         body = daily_digest.build_digest(run_counts=run_counts, **shared)
         slack_body = daily_digest.format_slack_digest(run_counts=run_counts, **shared)

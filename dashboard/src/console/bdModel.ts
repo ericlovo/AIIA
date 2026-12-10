@@ -1,8 +1,17 @@
 export type ResearchOutcome = 'supported' | 'rejected' | 'inconclusive'
 export type Budget = Record<'tokens' | 'calls' | 'seconds', { used: number | null; limit: number | null }>
+export interface BDOfferFit {
+  offer: string | null; offer_id?: string | null; reason: string | null; family?: string | null
+}
+export interface BDLaneYield {
+  proposed: number; inconclusive: number; rejected: number; failed: number; accepted: number
+}
 export interface BDBot {
   id: string; name: string; segment: string; tenant_id: string; budgets: Budget
   counts: Record<'queued' | 'running' | 'completed' | 'failed', number>
+  enabled?: boolean
+  yield_today?: BDLaneYield
+  sources?: { id: string; status: string; detail?: string; reason?: string }[]
 }
 export interface BDWithheld {
   evidence_key?: string; reason: string; organization: string; headline: string
@@ -28,6 +37,7 @@ export interface BDPacket {
   id: string; index: number; contact_policy?: string; disposition?: string; source_quote?: string; job_id: string; bot_id: string; tenant_id: string; segment: string; created_at: string
   mode: string; review_status: string; organization: string; source_url: string
   emails: string[]; phones: string[]; signals: string[]; insights: string[]; summary: string
+  offer_fit?: BDOfferFit | null
 }
 export interface ModelActivity {
   status: string; active_jobs: string[]; mode?: string
@@ -51,6 +61,7 @@ export interface StatusBanner {
 export interface DailySummary {
   day: string; timezone: string; rejected?: number
   candidates_proposed: number; inconclusive: number; failed: number; awaiting_human_review: number
+  lanes?: Record<string, BDLaneYield & { enabled?: boolean }>
 }
 export interface BDSnapshot {
   schedule?: BDSchedule
