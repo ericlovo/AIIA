@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
-from local_brain.command_center import daily_digest, slack_memory_posts
+from local_brain.command_center import daily_digest, self_deploy, slack_memory_posts
 from local_brain.command_center.memory_inbox import LOCAL_PROPOSAL_SOURCES
 from local_brain.scripts.daily_report import generate_report
 
@@ -622,6 +622,15 @@ TASK_DEFINITIONS = {
         "schedule_seconds": 21600,  # every 6 hours
         "uses_llm": False,
     },
+    "self_deploy": {
+        "name": "Self Deploy",
+        "description": (
+            "Opt-in Mini fast-forward of origin/main between BD slots, with "
+            "health verify and rollback. Off unless AIIA_SELF_DEPLOY=1"
+        ),
+        "schedule_seconds": 900,  # every 15 minutes
+        "uses_llm": False,
+    },
     "code_health": {
         "name": "Code Health",
         "description": "Lint, syntax check, track TODOs and code quality trends",
@@ -803,6 +812,7 @@ class TaskRunner:
         self._implementations = {
             "health_journal": self._task_health_journal,
             "repo_sync": self._task_repo_sync,
+            "self_deploy": self._task_self_deploy,
             "code_health": self._task_code_health,
             "learning_loop": self._task_learning_loop,
             "test_runner": self._task_test_runner,
@@ -1529,6 +1539,72 @@ class TaskRunner:
             verify_result=verify_result,
             index_msg=index_msg,
         )
+
+    async def _task_self_deploy(self) -> str:
+        """Opt-in Mini fast-forward. Off unless AIIA_SELF_DEPLOY=1. Never a hub poller."""
+        await self._progress("self_deploy", 5, "Checking deploy flag")
+        log_path = self_deploy.default_log_path()
+
+        def ingest_attempt(attempt: self_deploy.Attempt) -> None:
+            if not self.studio_sources:
+                return
+            inbox = self.studio_sources["inbox"]()
+            inbox.ingest(
+                text=self_deploy.format_studio_text(attempt),
+                source_key=f"self_deploy:{attempt.at}:{attempt.status}:{attempt.sha or 'none'}",
+                source=self_deploy.INGEST_SOURCE,
+                project="aiia",
+            )
+
+        def emit_blocker(attempt: self_deploy.Attempt) -> None:
+            title = self_deploy.format_attempt_line(attempt)
+            if self.action_queue:
+                self.action_queue.create_action(
+                    "review",
+                    "warn",
+                    title,
+                    description=attempt.reason,
+                    source_task="self_deploy",
+                )
+
+        def spawn(payload: dict) -> None:
+            script = self_deploy.write_supervisor_script(log_path.parent / "supervise.py")
+            pending = log_path.parent / "pending.json"
+            pending.parent.mkdir(parents=True, exist_ok=True)
+            pending.write_text(json.dumps(payload), encoding="utf-8")
+            self_deploy.spawn_detached_supervisor(sys.executable, script, pending)
+
+        hooks = self_deploy.DeployHooks(
+            ingest=ingest_attempt,
+            emit_blocker=emit_blocker,
+            spawn_supervisor=spawn,
+        )
+        await self._progress("self_deploy", 20, "Fetching origin and checking the tree")
+        result = await asyncio.to_thread(
+            self_deploy.run_cycle,
+            self.repo_path,
+            log_path=log_path,
+            hooks=hooks,
+        )
+        if result.attempt and result.attempt.status in {"blocked", "rolled_back"}:
+            await self._emit_insight(
+                "quality",
+                "warn",
+                self_deploy.format_attempt_line(result.attempt),
+                result.attempt.reason,
+                source_task="self_deploy",
+            )
+            raise TaskRunFailure(result.summary, result.attempt.reason)
+        if result.attempt and result.attempt.status in {"deployed", "dry_run"}:
+            await self._emit_insight(
+                "shipped",
+                "info",
+                self_deploy.format_attempt_line(result.attempt),
+                result.attempt.reason,
+                source_task="self_deploy",
+            )
+        await self._progress("self_deploy", 100, "Complete")
+        return result.summary
 
     async def _index_changed_at_head(self, last_sha: str | None, head_sha: str) -> str:
         """Re-index files that changed between the stored SHA and current HEAD.
@@ -2330,7 +2406,7 @@ Be specific and reference actual file names. Keep each point to 1-2 sentences.""
         inbox_counts: dict[str, int] = {}
         inbox_items: list[dict] = []
         for source in (*LOCAL_PROPOSAL_SOURCES, "slack"):
-            if source == "digest":
+            if source in {"digest", self_deploy.INGEST_SOURCE}:
                 continue
             page = inbox.list(status="unreviewed", source=source, attention="needs_you")
             inbox_items.extend(page.get("ideas") or [])
@@ -2340,6 +2416,7 @@ Be specific and reference actual file names. Keep each point to 1-2 sentences.""
         repo_result = await asyncio.to_thread(
             daily_digest.collect_digest, source_timeout=DAILY_DIGEST_SOURCE_TIMEOUT_SECONDS
         )
+        deploy_attempts = self_deploy.load_attempts(self_deploy.default_log_path())
         tasks = [t for t in self.get_all_tasks() if t["task_id"] != "daily_digest"]
         shared = {
             "date": date,
@@ -2351,6 +2428,7 @@ Be specific and reference actual file names. Keep each point to 1-2 sentences.""
             "repo_evidence": repo_result.evidence,
             "inbox_items": inbox_items,
             "customer_evidence": repo_result.customer_evidence,
+            "self_deploy_attempts": deploy_attempts,
         }
         body = daily_digest.build_digest(run_counts=run_counts, **shared)
         slack_body = daily_digest.format_slack_digest(run_counts=run_counts, **shared)

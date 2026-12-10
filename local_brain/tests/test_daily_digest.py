@@ -174,6 +174,7 @@ def test_build_digest_leads_with_products_then_decisions_then_footer():
     assert lines[0] == f"AIIA digest {DATE}"
     assert lines[2] == "AIIA: no repo mounted"
     assert lines[6] == "Morrow: no repo mounted"
+    assert lines[7] == "Mini deploy: none"
     assert "Needs a decision" in lines
     assert "- aiia · Ship the digest rewrite?" in lines
     assert "- mindmoor · Alumni is behind" in lines
@@ -185,6 +186,50 @@ def test_build_digest_leads_with_products_then_decisions_then_footer():
     assert "Repos" not in lines
     assert "Inbox waiting review" not in body
     assert len(body) <= daily_digest.MAX_BODY
+
+
+def test_build_digest_includes_the_mini_deploy_line():
+    from local_brain.command_center.self_deploy import Attempt
+
+    deployed = daily_digest.build_digest(
+        date=DATE,
+        agents=[],
+        assignments=[],
+        run_counts={},
+        loops={},
+        tasks=[],
+        inbox_counts={},
+        products=PRODUCTS[:1],
+        customers=[],
+        self_deploy_attempts=[
+            Attempt(
+                status="deployed",
+                sha="abcdef0123456789",
+                previous_sha="1111111111111111",
+                at="2026-10-05T12:00:00+00:00",
+            )
+        ],
+    )
+    assert "Mini deploy: deployed abcdef01" in deployed
+    blocked = daily_digest.build_digest(
+        date=DATE,
+        agents=[],
+        assignments=[],
+        run_counts={},
+        loops={},
+        tasks=[],
+        inbox_counts={},
+        products=PRODUCTS[:1],
+        customers=[],
+        self_deploy_attempts=[
+            Attempt(
+                status="blocked",
+                reason="local commits ahead of origin/main",
+                at="2026-10-05T12:00:00+00:00",
+            )
+        ],
+    )
+    assert "Mini deploy: blocked — local commits ahead of origin/main" in blocked
 
 
 def test_build_digest_with_nothing_still_reads():
@@ -201,6 +246,7 @@ def test_build_digest_with_nothing_still_reads():
     )
     assert "AIIA: no repo mounted" in body
     assert "Morrow: no repo mounted" in body
+    assert "Mini deploy: none" in body
     assert "Needs a decision" in body
     assert "- none" in body
     assert "Agents: 0 (0 active, 0 waiting review)" in body
@@ -325,6 +371,7 @@ def _runner(tmp_path, monkeypatch) -> tuple[TaskRunner, MemoryInbox]:
     registry = tmp_path / "loops.json"
     registry.write_text(json.dumps(LOOPS))
     monkeypatch.setenv("AIIA_LOOPS_REGISTRY", str(registry))
+    monkeypatch.setenv("AIIA_SELF_DEPLOY_LOG", str(tmp_path / "deploy-attempts.jsonl"))
     runner = TaskRunner(AsyncMock(), "/unused", None)
     runner._progress = AsyncMock()  # type: ignore[method-assign]
     runner.studio_sources = {
@@ -1026,6 +1073,7 @@ def test_sample_rendered_digest_matches_the_product_status_shape():
         "Sanction: shipped none | blocked #12 conflict | waiting on you none",
         "MIA: shipped none | blocked none | waiting on you none",
         "Morrow: shipped none | blocked none | waiting on you none",
+        "Mini deploy: none",
         "",
         "Customers",
         "That's Right Sweetie (TRS): shipped none | blocked main −8 not on TRS | waiting on you none",
