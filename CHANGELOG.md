@@ -8,6 +8,18 @@ All notable changes to AIIA are documented here. This project adheres to
 
 ### Changed
 
+- **Slack daily digest is action-first and honest about counts.** The 07:40
+  Chicago post lists every decision, orders items by urgency then age, and
+  truncates only Blocked / In progress / Delivery when the post would overflow.
+  Section totals match the real queue; leftover rows are named per section
+  (`2 more blocked`) instead of a single `N more items`. Each line is one
+  action with one link (no dangling `Open work`), with wait time and a `stale`
+  flag after three days. Test Runner failures name the first failing tests.
+  Incomplete repo coverage says why and what would fix it, or the line is
+  dropped. A one-line since-yesterday delta (new / resolved / still open) is
+  included when the previous day's snapshot exists. Inbox product-status body
+  is unchanged. Does not post outside tests / dry-run.
+
 - **BD suppression matching strips generic org-type words.** Candidate and
   suppressed organization names drop leading/trailing tokens such as
   government, department, board, and legal suffixes, and treat `County of

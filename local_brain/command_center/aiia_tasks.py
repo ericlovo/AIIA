@@ -2353,7 +2353,19 @@ Be specific and reference actual file names. Keep each point to 1-2 sentences.""
             "customer_evidence": repo_result.customer_evidence,
         }
         body = daily_digest.build_digest(run_counts=run_counts, **shared)
-        slack_body = daily_digest.format_slack_digest(run_counts=run_counts, **shared)
+        snapshot = self._extra.get("digest_snapshot") or {}
+        if snapshot.get("date") == date:
+            yesterday_keys = snapshot.get("yesterday_keys") or []
+        else:
+            yesterday_keys = snapshot.get("keys") or []
+        slack_body, item_keys = daily_digest.build_slack_digest(
+            run_counts=run_counts, previous_keys=yesterday_keys, **shared
+        )
+        self._extra["digest_snapshot"] = {
+            "date": date,
+            "keys": list(item_keys),
+            "yesterday_keys": list(yesterday_keys),
+        }
         await self._progress("daily_digest", 70, "Delivering")
         key = daily_digest.digest_key(date)
         idea, created = inbox.ingest(text=body, source_key=key, source="digest", project="aiia")
