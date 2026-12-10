@@ -2353,15 +2353,30 @@ Be specific and reference actual file names. Keep each point to 1-2 sentences.""
             "customer_evidence": repo_result.customer_evidence,
         }
         body = daily_digest.build_digest(run_counts=run_counts, **shared)
+        snapshot = self._extra.get("digest_snapshot") or {}
+        if snapshot.get("date") == date:
+            yesterday_keys = snapshot.get("yesterday_keys") or []
+        else:
+            yesterday_keys = snapshot.get("keys") or []
         await self._progress("daily_digest", 70, "Delivering")
         key = daily_digest.digest_key(date)
         idea, created = inbox.ingest(text=body, source_key=key, source="digest", project="aiia")
         delivery = "slack not configured"
+        lead_highlights: list[str] = []
         if slack_memory_posts.configured():
-            lead_lines = await lead_digest.load_lines()
-            slack_body = daily_digest.format_slack_digest(
-                run_counts=run_counts, lead_lines=lead_lines, **shared
-            )
+            lead_highlights = await lead_digest.load_lines()
+        slack_body, item_keys = daily_digest.build_slack_digest(
+            run_counts=run_counts,
+            previous_keys=yesterday_keys,
+            lead_lines=lead_highlights,
+            **shared,
+        )
+        self._extra["digest_snapshot"] = {
+            "date": date,
+            "keys": list(item_keys),
+            "yesterday_keys": list(yesterday_keys),
+        }
+        if slack_memory_posts.configured():
             queued = inbox.queue_post(
                 memory_id=key,
                 idea_id=idea["id"],

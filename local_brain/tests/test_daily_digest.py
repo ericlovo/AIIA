@@ -366,13 +366,13 @@ def test_digest_task_files_one_row_and_one_post_per_day(tmp_path, monkeypatch):
     runner, inbox = _runner(tmp_path, monkeypatch)
     inbox.ingest(text="a finding", source_key="review:x", source="code_review", project="aiia")
 
-    original = daily_digest.format_slack_digest
+    original = daily_digest.build_slack_digest
 
     def with_titled_change(**kwargs):
         kwargs["repo_evidence"][0].merged_prs = [daily_digest.PullSignal(42, "Research & <review>")]
         return original(**kwargs)
 
-    monkeypatch.setattr(daily_digest, "format_slack_digest", with_titled_change)
+    monkeypatch.setattr(daily_digest, "build_slack_digest", with_titled_change)
     summary, body = asyncio.run(runner._task_daily_digest())
     assert (
         summary.startswith("Digest ")
@@ -402,6 +402,7 @@ def test_digest_task_files_one_row_and_one_post_per_day(tmp_path, monkeypatch):
     assert "Agents:" in body
     assert "github.com/ericlovo/AIIA/pull/42" in post["body"]
     assert "Research &amp; &lt;review&gt;" in post["body"]
+    assert runner._extra.get("digest_snapshot", {}).get("keys")
 
     summary2, _ = asyncio.run(runner._task_daily_digest())
     assert "inbox row existing" in summary2 and "already queued" in summary2
@@ -1764,7 +1765,8 @@ def test_slack_incomplete_evidence_is_not_an_all_clear():
             inbox_items=[],
         )
     )
-    assert "Repo coverage incomplete" in body and "AIIA" in body
+    assert "Repo coverage:" in body and "AIIA" in body
+    assert "evidence incomplete" in body
     assert "No decisions, blockers or shipments recorded" not in body
     assert "No active alerts" not in body
     assert "review for merge" not in body
@@ -1957,21 +1959,18 @@ def test_slack_daily_decisions_with_partial_repo_coverage_and_mixed_delivery_evi
             inbox_items=[{"source": "slack", "text": "Stale story: internal backlog item"}],
         )
     )
-    decisions, delivery = body.split("*Delivery*")
-    verified, rest = delivery.split("Provider reported deployment")
-    provider, merged = rest.split("Merged ·")
-    assert "*Decisions*" in decisions and "4" in decisions
-    assert "*Blocked*" in decisions and "Test runner" in decisions
-    assert sum(line.startswith("• ") for line in body.splitlines()) == 7
-    assert "*Delivery* · 5 total\n• " in body and "(deployment unverified)" in merged
-    assert "More in Studio" in body
-    assert 0 < sum(option in decisions for option in options) < len(options)
-    assert "#/assignments/intake-options" in decisions
-    assert "#101" in verified and "#102" in provider and "#103" in merged
+    assert "*Decisions*" in body
+    assert "*Blocked*" in body and "Test runner" in body
+    assert "*Delivery* · 5 total\n• " in body
+    assert "Provider reported deployment" in body and "(deployment unverified)" in body
+    assert 0 < sum(option in body.split("*Blocked*")[0] for option in options) < len(options)
+    assert "#/assignments/intake-options" in body
+    assert "#101" in body and "#102" in body and "#103" in body
     assert all(body.count(number) == 1 for number in ("#101", "#102", "#103"))
-    assert "#50" in body.split("*In progress*")[1] and "#50" not in decisions
+    assert "*In progress*" in body
+    assert "#50" in body.split("*In progress*")[1] and "#50" not in body.split("*In progress*")[0]
     assert "#51" not in body
-    caveats = [line for line in body.splitlines() if "Repo coverage incomplete" in line]
+    caveats = [line for line in body.splitlines() if line.startswith("Repo coverage:")]
     assert len(caveats) == 1
     assert "Missing repo" in caveats[0] and "Partial repo" in caveats[0]
     assert all(
@@ -2010,8 +2009,9 @@ def test_slack_filters_inbox_status_updates_before_limiting_decisions():
         )
     )
     assert "Approve the intake pilot?" in body
-    assert "#/inbox?source=slack|Open inbox>" in body
+    assert "#/inbox?source=slack|Approve the intake pilot?>" in body
     assert "Delivery check" not in body
+    assert "Open inbox>" not in body
 
 
 @pytest.mark.parametrize("status,section", [("failure", "Blocked"), ("pending", "In progress")])
@@ -2053,10 +2053,10 @@ def test_slack_separates_rows_and_links_to_failed_task_and_main_checks():
     start = lines.index("*Blocked* · 2 total")
     assert lines[start - 1] == ""
     assert lines[start + 1].startswith("• *Nightly check*")
-    assert "#/today?task=task%2F1|Inspect run>" in lines[start + 1]
+    assert "#/today?task=task%2F1|Inspect the run>" in lines[start + 1]
     assert lines[start + 2].startswith("• *AIIA*")
     assert (
-        f"github.com/{PRODUCTS[0].github}/actions?query=branch%3Amain|Open checks>"
+        f"github.com/{PRODUCTS[0].github}/actions?query=branch%3Amain|Investigate failing CI on main>"
         in lines[start + 2]
     )
 
@@ -2103,7 +2103,7 @@ def test_slack_owner_pr_with_outstanding_review_is_in_progress(review_request):
         )
     )
     assert ev.complete and ev.open_pulls[0].review_requested
-    assert "*In progress*" in body and "Awaiting review" in body
+    assert "*In progress*" in body and "Waiting on review" in body
     assert body.count("#160") == 1
     assert "*Decisions*" not in body and "for merge" not in body
 
@@ -2194,3 +2194,350 @@ def test_drift_links_normalize_full_git_ref_names():
     assert daily_digest._github_branch("refs/heads/topic/alias") == "topic/alias"
     assert daily_digest._github_branch("refs/remotes/peer/topic") == ""
     assert daily_digest._github_branch("refs/tags/archive") == ""
+
+
+def _sample_platform():
+    return daily_digest.DigestProduct(
+        id="platform", name="Platform", mount="platform", github="example/platform"
+    )
+
+
+def _sample_catalog():
+    return daily_digest.DigestProduct(
+        id="catalog", name="Catalog", mount="catalog", github="example/catalog"
+    )
+
+
+def test_failing_test_names_reads_pytest_node_ids_not_the_summary():
+    output = (
+        "=========================== short test summary info ============================\n"
+        "FAILED local_brain/tests/test_alpha.py::test_counts - AssertionError\n"
+        "FAILED local_brain/tests/test_beta.py::Suite::test_order\n"
+        "ERROR local_brain/tests/test_gamma.py::test_age\n"
+        "2 failed, 1 error in 1.20s\n"
+    )
+    assert daily_digest.failing_test_names(output) == ["test_counts", "test_order", "test_age"]
+    assert daily_digest.failing_test_names("2 failed, 0 errors in 3s") == []
+
+
+def test_slack_digest_shows_all_decisions_and_per_section_overflow():
+    now = datetime(2026, 12, 10, 13, 40, tzinfo=timezone.utc)
+    platform = _sample_platform()
+    pulls = [_pull(10 + i, title=f"Ready change {i}", author=OWNER) for i in range(5)]
+    blocked = [
+        daily_digest.PullSignal(
+            40 + i,
+            f"Blocked change {i}",
+            mergeable_state="blocked",
+            updated_at="2026-12-09T12:00:00Z",
+        )
+        for i in range(8)
+    ]
+    moving = [
+        daily_digest.PullSignal(
+            80 + i,
+            f"Pending change {i}",
+            mergeable_state="unstable",
+            updated_at="2026-12-10T12:00:00Z",
+        )
+        for i in range(5)
+    ]
+    body = daily_digest.format_slack_digest(
+        date="2026-12-10",
+        now=now,
+        agents=[],
+        assignments=[],
+        loops={},
+        tasks=[],
+        inbox_counts={},
+        products=[platform],
+        customers=[],
+        inbox_items=[],
+        repo_evidence=[
+            daily_digest.RepoEvidence(
+                "platform",
+                mounted=True,
+                complete=True,
+                open_pulls=pulls + blocked + moving,
+            )
+        ],
+    )
+    assert "5 decisions need you" in body
+    decision_block = body.split("*Blocked*")[0]
+    assert decision_block.count("• ") == 5
+    assert "*Decisions* · 5 total" in body
+    assert "*Blocked* · 8 total" in body
+    blocked_section = body.split("*Blocked*")[1]
+    blocked_shown = (
+        blocked_section.split("*In progress*")[0].count("• ")
+        if "*In progress*" in body
+        else blocked_section.count("• ")
+    )
+    assert 0 < blocked_shown < 8
+    assert "more blocked" in body.lower()
+    assert "more in progress" in body.lower()
+    assert "More in Studio" in body
+    assert "9 more items" not in body
+
+
+def test_slack_digest_orders_gates_before_reviews_and_oldest_first():
+    now = datetime(2026, 12, 10, 13, 40, tzinfo=timezone.utc)
+    platform = _sample_platform()
+    body = daily_digest.format_slack_digest(
+        date="2026-12-10",
+        now=now,
+        agents=[{"id": "scout", "repo_id": "platform"}],
+        assignments=[
+            {
+                "id": "stale-review",
+                "agent_id": "scout",
+                "status": "completed",
+                "title": "Notes from last week",
+                "result": "A write-up is ready.",
+                "completed_at": "2026-12-05T12:00:00Z",
+            }
+        ],
+        loops={},
+        tasks=[],
+        inbox_counts={},
+        products=[platform],
+        customers=[],
+        inbox_items=[],
+        repo_evidence=[
+            daily_digest.RepoEvidence(
+                "platform",
+                mounted=True,
+                complete=True,
+                open_pulls=[
+                    daily_digest.PullSignal(
+                        22,
+                        "Ship the digest rewrite",
+                        mergeable=True,
+                        mergeable_state="clean",
+                        author=OWNER,
+                        created_at="2026-12-09T12:00:00Z",
+                        updated_at="2026-12-10T12:00:00Z",
+                    )
+                ],
+            )
+        ],
+    )
+    lines = [line for line in body.splitlines() if line.startswith("• ")]
+    assert "Merge" in lines[0] and "#22" in lines[0]
+    assert "Notes from last week" in lines[1]
+    assert "stale 5d" in lines[1]
+    assert " · 1d" in lines[0] or " · 24h" in lines[0] or " · 1d" in body
+
+
+def test_slack_digest_names_failing_tests_and_links_the_run():
+    body = daily_digest.format_slack_digest(
+        date="2026-12-10",
+        agents=[],
+        assignments=[],
+        loops={},
+        tasks=[
+            {
+                "task_id": "test_runner",
+                "name": "Test Runner",
+                "last_status": "failed",
+                "last_result": "FAILED: 1829 passed, 2 failed, 0 errors",
+                "last_output": (
+                    "FAILED local_brain/tests/test_alpha.py::test_counts - AssertionError\n"
+                    "FAILED local_brain/tests/test_beta.py::test_order\n"
+                    "1829 passed, 2 failed, 0 errors in 40s\n"
+                ),
+                "last_run": "2026-12-10T12:00:00Z",
+            }
+        ],
+        inbox_counts={},
+        products=[],
+        customers=[],
+        inbox_items=[],
+        now=datetime(2026, 12, 10, 13, 40, tzinfo=timezone.utc),
+    )
+    assert "2 failed: `test_counts`, `test_order`" in body
+    assert "1829 passed, 2 failed, 0 errors. Inspect the run before retrying" not in body
+    assert "#/today?task=test_runner|Inspect the run>" in body
+    assert "Open work>" not in body
+
+
+def test_slack_digest_coverage_explains_github_unread_and_drops_complete_gaps():
+    platform = _sample_platform()
+    catalog = _sample_catalog()
+    unread = daily_digest.format_slack_digest(
+        date="2026-12-10",
+        agents=[],
+        assignments=[],
+        loops={},
+        tasks=[],
+        inbox_counts={},
+        products=[catalog],
+        customers=[],
+        inbox_items=[],
+        repo_evidence=[
+            daily_digest.RepoEvidence(
+                "catalog",
+                mounted=False,
+                complete=False,
+                remote=True,
+                failures=("github_api_unavailable",),
+            )
+        ],
+    )
+    assert "Repo coverage: Catalog: GitHub could not be read — check gh auth or a token." in unread
+    assert "Repo coverage incomplete:" not in unread
+    timed_out = daily_digest.format_slack_digest(
+        date="2026-12-10",
+        agents=[],
+        assignments=[],
+        loops={},
+        tasks=[],
+        inbox_counts={},
+        products=[catalog],
+        customers=[],
+        inbox_items=[],
+        repo_evidence=[
+            daily_digest.RepoEvidence(
+                "catalog",
+                mounted=True,
+                complete=False,
+                failures=(daily_digest.DATA_UNAVAILABLE,),
+            )
+        ],
+    )
+    assert "read timed out — retry from Studio" in timed_out
+    quiet = daily_digest.format_slack_digest(
+        date="2026-12-10",
+        agents=[],
+        assignments=[],
+        loops={},
+        tasks=[],
+        inbox_counts={},
+        products=[platform],
+        customers=[],
+        inbox_items=[],
+        repo_evidence=[
+            daily_digest.RepoEvidence("platform", mounted=False, complete=True, remote=False)
+        ],
+    )
+    assert "Repo coverage" not in quiet
+    assert "No decisions, blockers or shipments recorded." in quiet
+
+
+def test_slack_digest_delta_and_new_since_yesterday():
+    now = datetime(2026, 12, 10, 13, 40, tzinfo=timezone.utc)
+    platform = _sample_platform()
+    kwargs = dict(
+        date="2026-12-10",
+        now=now,
+        agents=[],
+        assignments=[
+            {
+                "id": "kept",
+                "agent_id": "scout",
+                "status": "completed",
+                "title": "Kept review",
+                "result": "Still waiting.",
+                "completed_at": "2026-12-09T12:00:00Z",
+            },
+            {
+                "id": "fresh",
+                "agent_id": "scout",
+                "status": "completed",
+                "title": "Fresh review",
+                "result": "New today.",
+                "completed_at": "2026-12-10T12:00:00Z",
+            },
+        ],
+        loops={},
+        tasks=[],
+        inbox_counts={},
+        products=[platform],
+        customers=[],
+        inbox_items=[],
+        repo_evidence=[],
+    )
+    first = {**kwargs, "assignments": kwargs["assignments"][:1], "previous_keys": ()}
+    yesterday = daily_digest.build_slack_digest(**first)[1]
+    body, keys = daily_digest.build_slack_digest(**{**kwargs, "previous_keys": yesterday})
+    assert "2 decisions need you, 1 new since yesterday" in body
+    assert "Changed since yesterday: 1 new, 0 resolved, 1 still open." in body
+    assert "assignment:fresh:Fresh review" in keys
+    gone = daily_digest.format_slack_digest(
+        **{**kwargs, "assignments": kwargs["assignments"][:1], "previous_keys": keys}
+    )
+    assert "Changed since yesterday: 0 new, 1 resolved, 1 still open." in gone
+    lead = next(line for line in gone.splitlines() if "decision" in line)
+    assert "new since yesterday" not in lead
+
+
+def test_slack_digest_action_is_the_link_without_review_review():
+    body = daily_digest.format_slack_digest(
+        date="2026-12-10",
+        agents=[{"id": "scout", "repo_id": "platform", "name": "Demo Scout"}],
+        assignments=[
+            {
+                "id": "verify-source",
+                "agent_id": "scout",
+                "status": "completed",
+                "title": "Verify historical watch findings against their actual source",
+                "result": "A comparison is ready.",
+            }
+        ],
+        loops={},
+        tasks=[],
+        inbox_counts={},
+        products=[_sample_platform()],
+        customers=[],
+        inbox_items=[],
+        repo_evidence=[],
+    )
+    assert "Review Verify" not in body
+    assert (
+        "#/assignments/verify-source|Verify historical watch findings against their actual source>"
+        in body
+    )
+    assert "Open work>" not in body
+    merge = daily_digest.format_slack_digest(
+        date="2026-12-10",
+        agents=[],
+        assignments=[],
+        loops={},
+        tasks=[],
+        inbox_counts={},
+        products=[_sample_platform()],
+        customers=[],
+        inbox_items=[],
+        repo_evidence=[
+            daily_digest.RepoEvidence(
+                "platform",
+                mounted=True,
+                complete=True,
+                open_pulls=[_pull(9, title="Add a digest line", author=OWNER)],
+            )
+        ],
+    )
+    assert "Merge " in merge and "Review for merge" not in merge
+    blocked = daily_digest.format_slack_digest(
+        date="2026-12-10",
+        agents=[],
+        assignments=[],
+        loops={},
+        tasks=[],
+        inbox_counts={},
+        products=[_sample_platform()],
+        customers=[],
+        inbox_items=[],
+        repo_evidence=[
+            daily_digest.RepoEvidence(
+                "platform",
+                mounted=True,
+                complete=True,
+                open_pulls=[
+                    daily_digest.PullSignal(8, "Sign-in return", mergeable_state="blocked")
+                ],
+            )
+        ],
+    )
+    assert "Unblock merge of" in blocked
+    assert "Check merge requirements on" not in blocked
