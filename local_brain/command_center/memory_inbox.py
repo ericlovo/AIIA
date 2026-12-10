@@ -19,7 +19,14 @@ IDEA_SORTS = ("newest", "priority")
 # these are what an unattended loop proposed. The filter name is what the console
 # asks for when it wants every local source at once rather than one loop.
 LOCAL_PROPOSALS_FILTER = "local_proposals"
-LOCAL_PROPOSAL_SOURCES = ("backlog_steward", "code_review", "standup", "public_signals", "digest")
+LOCAL_PROPOSAL_SOURCES = (
+    "backlog_steward",
+    "code_review",
+    "standup",
+    "public_signals",
+    "digest",
+    "self_deploy",
+)
 PROPOSAL_SOURCE_SQL = "ideas.source IN (" + ",".join("?" for _ in LOCAL_PROPOSAL_SOURCES) + ")"
 REVIEW_OUTCOMES = ("needs_work", "already_fixed", "declined", "external_failure")
 # A row that was closed before outcomes existed, or promoted without a work
@@ -173,7 +180,7 @@ class MemoryInbox:
                     channel_id,
                     author_id,
                     _now(),
-                    new_idea_lane(source, author_id, workspace_id),
+                    new_idea_lane(source, author_id, workspace_id, text=text),
                 ),
             )
             idea = dict(
@@ -426,7 +433,7 @@ class MemoryInbox:
                     source,
                     project,
                     _now(),
-                    new_idea_lane(source),
+                    new_idea_lane(source, text=text),
                 ),
             )
             created = cursor.rowcount == 1

@@ -54,6 +54,15 @@ All notable changes to AIIA are documented here. This project adheres to
 
 ### Added
 
+- **Opt-in Mini self-deploy.** Command Center's `self_deploy` task (every
+  15 minutes, off unless `AIIA_SELF_DEPLOY=1`) fast-forwards `origin/main`
+  only, waits for a BD research-slot gap, installs when lockfiles change,
+  kickstarts `com.aiia.brain`, verifies `/health`, `:8200/api/health` and
+  `/api/bd/snapshot`, and rolls back to the previous SHA on failure.
+  Dry-run: `AIIA_SELF_DEPLOY_DRY_RUN=1`. Attempts land as Studio inbox
+  rows and one line in the 07:40 digest. Not a hub poller; does not widen
+  air-gap egress. See [`docs/MINI-UPDATE.md`](docs/MINI-UPDATE.md).
+
 - **Private BD ICP and suppression lists.** Segment bots (starting with
   `healthcare`) can load a per-customer ICP profile and do-not-prospect list
   from `~/.aiia-private/bd-icp` (or `AIIA_BD_ICP_DIR` / roster `icp_dir`).

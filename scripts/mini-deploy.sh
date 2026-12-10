@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Auto-deploy hook for AIIA (the Brain) on the Mac mini.
-# Polled by a LaunchAgent (see com.aplora.aiia.deploy.plist).
+# Optional helper for AIIA (the Brain) on the Mac mini.
+# Not the official Mini path. Prefer Command Center's opt-in `self_deploy`
+# task (AIIA_SELF_DEPLOY=1). Do not install this as a hub poller or extra
+# LaunchAgent alongside the scheduler. See docs/MINI-UPDATE.md.
 # Pulls main if SHA changed, reinstalls the package, runs a post-deploy
 # hook if configured (the hook is where you restart the Brain + Command
 # Center launchd services — kept out of this script so service
