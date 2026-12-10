@@ -22,6 +22,7 @@ import asyncio
 import json as json_module
 import logging
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -274,6 +275,19 @@ async def verify_api_key(x_api_key: str | None = Header(None)):
     if _config and _config.api_key:
         if x_api_key != _config.api_key:
             raise HTTPException(status_code=401, detail="Invalid API key")
+
+
+# HEAD, HEAD~N, HEAD^N, or a 7-40 char hex SHA. Rejects git option flags
+# such as --output=... that would otherwise be passed as a revision.
+_SAFE_GIT_REV = re.compile(r"^(?:HEAD(?:[~^][0-9]{1,3})?|[0-9a-fA-F]{7,40})$")
+
+
+def safe_git_rev(value: str) -> str:
+    """Accept only a revision name, never a git option."""
+    sha = (value or "").strip()
+    if not _SAFE_GIT_REV.fullmatch(sha):
+        raise HTTPException(status_code=400, detail="invalid git revision")
+    return sha
 
 
 # ─────────────────────────────────────────────────────────────
@@ -2033,6 +2047,7 @@ async def review_commit(request: ReviewCommitRequest):
         return {"status": "skipped", "reason": "AIIA not initialized"}
 
     repo_path = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    sha = safe_git_rev(request.sha)
 
     try:
         # Get the diff
@@ -2056,7 +2071,7 @@ async def review_commit(request: ReviewCommitRequest):
             "log",
             "-1",
             "--format=%s",
-            request.sha,
+            sha,
             cwd=repo_path,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
