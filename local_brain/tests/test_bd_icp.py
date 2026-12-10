@@ -220,6 +220,9 @@ def test_missing_dir_is_absent_and_does_not_shape_query(tmp_path):
     assert pipeline.discovery_query("healthcare") == pipeline.SEGMENTS["healthcare"] + " when:14d"
 
 
+HEALTHCARE_THIRTY_THREE = [f"Example Prospect {index:02d}" for index in range(1, 34)]
+
+
 def test_files_for_other_bot_are_ignored(tmp_path):
     other = dict(SYNTHETIC_ICP, bot_ids=["alumni-associations"])
     write_profile(
@@ -616,3 +619,68 @@ def test_long_icp_terms_drop_whole_terms_and_keep_queries_balanced(tmp_path):
     assert '"integrated regional health systems"' in buyers
     assert "multi-specialty" not in buyers
     assert buyers.endswith(")")
+
+
+def test_healthcare_thirty_three_suppression_does_not_leak_to_other_lane(tmp_path):
+    write_profile(
+        tmp_path,
+        icp=SYNTHETIC_ICP,
+        suppression=dict(SYNTHETIC_SUPPRESSION, organizations=HEALTHCARE_THIRTY_THREE),
+    )
+    shared = dict(
+        SYNTHETIC_SUPPRESSION,
+        bot_ids=["healthcare", "srg-healthcare"],
+        organizations=["Shared Leak Clinic"],
+    )
+    (tmp_path / "healthcare" / "shared.suppression.json").write_text(
+        json.dumps(shared), encoding="utf-8"
+    )
+    write_profile(
+        tmp_path,
+        bot_id="srg-healthcare",
+        icp=dict(
+            SYNTHETIC_ICP,
+            bot_ids=["srg-healthcare"],
+            customer="Example Digital Health Studio",
+        ),
+        suppression=dict(
+            SYNTHETIC_SUPPRESSION,
+            bot_ids=["srg-healthcare"],
+            customer="Example Digital Health Studio",
+            organizations=["Northwind Wellness Apps LLC"],
+        ),
+    )
+    healthcare = load_bot_profile(
+        "healthcare", directory=tmp_path, tenant_id="synthetic-healthcare"
+    )
+    other = load_bot_profile(
+        "srg-healthcare", directory=tmp_path, tenant_id="synthetic-srg-healthcare"
+    )
+    assert healthcare.status == "ok"
+    assert healthcare.suppression_count == 33
+    assert healthcare.organizations == tuple(HEALTHCARE_THIRTY_THREE)
+    assert "Shared Leak Clinic" not in healthcare.organizations
+    assert "Northwind Wellness Apps LLC" not in healthcare.organizations
+    assert matches_suppression("Example Prospect 01", healthcare.organizations)
+    assert other.status == "ok"
+    assert other.suppression_count == 1
+    assert other.organizations == ("Northwind Wellness Apps LLC",)
+    assert not matches_suppression("Example Prospect 01", other.organizations)
+    assert "Example Prospect" not in other.summary()
+    assert healthcare.customer == "Acme Widgets"
+
+
+def test_tenant_scoped_file_does_not_apply_to_another_tenant(tmp_path):
+    write_profile(
+        tmp_path,
+        icp=dict(SYNTHETIC_ICP, tenant_ids=["synthetic-healthcare"]),
+        suppression=dict(
+            SYNTHETIC_SUPPRESSION,
+            tenant_ids=["synthetic-healthcare"],
+            organizations=HEALTHCARE_THIRTY_THREE,
+        ),
+    )
+    wrong = load_bot_profile("healthcare", directory=tmp_path, tenant_id="synthetic-srg-healthcare")
+    assert wrong.status == "absent"
+    right = load_bot_profile("healthcare", directory=tmp_path, tenant_id="synthetic-healthcare")
+    assert right.suppression_count == 33

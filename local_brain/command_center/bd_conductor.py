@@ -21,6 +21,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .bd_cadence import validate_cadence
+from .bd_lanes import ALLOWED_SEGMENTS, CLIENT_RESEARCH_SEGMENTS
 
 CONFIG_PATH = Path(__file__).with_name("config") / "bd_roster.v1.json"
 ACTIVE = {"leased", "running"}
@@ -171,23 +172,17 @@ class BDConductor:
                 raise ValueError("Replay bots require synthetic tenants")
             if not isinstance(bot.get("enabled"), bool):
                 raise ValueError("Bot enabled must be boolean")
-            if bot.get("segment") not in {
-                "healthcare",
-                "pe-technical-diligence",
-                "alumni-associations",
-                "client-bd",
-            }:
+            if bot.get("segment") not in ALLOWED_SEGMENTS:
                 raise ValueError("Unknown research segment")
             if "research_segment" in bot and (
                 not isinstance(bot["research_segment"], str)
-                or bot["research_segment"]
-                not in {
-                    "healthcare",
-                    "pe-technical-diligence",
-                    "alumni-associations",
-                }
+                or bot["research_segment"] not in CLIENT_RESEARCH_SEGMENTS
             ):
                 raise ValueError("Unknown client research_segment")
+            if "icp_dir" in bot:
+                lane_dir = bot["icp_dir"]
+                if not isinstance(lane_dir, str) or not lane_dir.strip():
+                    raise ValueError("bot.icp_dir must be a nonempty string")
             if "managed_leads" in bot:
                 managed = bot["managed_leads"]
                 required = {"base_url", "client_id_env", "token_env", "workspace_id"}

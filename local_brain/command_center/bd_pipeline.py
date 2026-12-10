@@ -30,6 +30,7 @@ from .bd_icp import (
     matches_suppression,
     query_variants,
 )
+from .bd_lanes import SRG_HEALTHCARE, SRG_HEALTHCARE_QUERY, offer_fit_for, scoring_terms
 from .typesafe_advisor import Usage
 
 QWEN_MODEL = "qwen3:8b"
@@ -40,6 +41,7 @@ SEGMENTS = {
     "healthcare": "(healthcare OR hospital OR clinic) (expansion OR acquisition OR hiring)",
     "pe-technical-diligence": '"private equity" (acquisition OR technology OR diligence)',
     "alumni-associations": "(alumni OR association) (membership OR engagement OR platform)",
+    SRG_HEALTHCARE: SRG_HEALTHCARE_QUERY,
 }
 EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}(?![\w.-])")
 PHONE = re.compile(r"(?<!\d)(?:\+1[ .-]?)?\(?[2-9]\d{2}\)?[ .-]\d{3}[ .-]\d{4}(?!\d)")
@@ -110,6 +112,30 @@ SEGMENT_ENTITIES = {
             },
         },
     ),
+    SRG_HEALTHCARE: (
+        "health_tech_operator",
+        {
+            "type": "choice",
+            "instructions": (
+                "Identify the proposed organization from article evidence, not attribution. "
+                "Ideal buyers are digital-health startups and health-tech vendors with an "
+                "engineering gap. A hospital, health system, county, or public employer is not "
+                "the buyer for this lane."
+            ),
+            "criteria": {
+                "health_tech_operator": (
+                    "Named digital-health startup or health-tech vendor involved in funding, "
+                    "EHR/FHIR/HL7 work, HITRUST/SOC 2, a new CTO, integration hiring, or "
+                    "CMS-0057-F interoperability."
+                ),
+                "publisher": "Reporting outlet, byline or content publisher rather than the vendor.",
+                "other": (
+                    "Hospital, health system, public employer, regional clinic, or unrelated company."
+                ),
+                "uncertain": "Vendor role or a relevant engineering-gap event is not established.",
+            },
+        },
+    ),
 }
 
 
@@ -157,7 +183,22 @@ def entity_gap(source, extraction, segment):
         "nurses",
     }:
         return "generic_healthcare_reference"
-    if segment != "healthcare" and normalized in {
+    if segment == SRG_HEALTHCARE and normalized in {
+        "hospital",
+        "hospitals",
+        "clinic",
+        "clinics",
+        "healthcare",
+        "health care",
+        "health system",
+        "health systems",
+        "digital health",
+        "health tech",
+        "healthtech",
+        "interoperability",
+    }:
+        return "generic_segment_reference"
+    if segment not in {"healthcare", SRG_HEALTHCARE} and normalized in {
         "private equity",
         "private equity firms",
         "company",
@@ -204,7 +245,7 @@ OPERATIONAL_RANK_TERMS = (
 )
 
 
-def screen_rank(source, extraction):
+def screen_rank(source, extraction, segment=None):
     """Rank gap-clear extractions; higher prefers a named org plus a grounded operational event."""
     organization = extraction["organization"].strip()
     signal = extraction["signal"].strip()
@@ -217,7 +258,13 @@ def screen_rank(source, extraction):
     if organization and organization in quote:
         score += 20
     blob = f"{signal} {quote}".casefold()
-    score += 15 * sum(1 for term in OPERATIONAL_RANK_TERMS if term in blob)
+    hints = scoring_terms(segment) or OPERATIONAL_RANK_TERMS
+    score += 15 * sum(1 for term in hints if term in blob)
+    if segment == SRG_HEALTHCARE:
+        icp = current_profile().icp if current_profile() else None
+        fit = offer_fit_for(extraction, icp)
+        if fit and fit.get("offer"):
+            score += 25
     return score
 
 
@@ -526,7 +573,7 @@ def discovery_plan(segment, profile=None, rotation=0):
     """The (variant label, query) for this run; rotation walks the ICP variants."""
     if segment not in SEGMENTS:
         raise ValueError("unknown_segment")
-    variants = query_variants(profile if profile is not None else current_profile())
+    variants = query_variants(profile if profile is not None else current_profile(), segment)
     turn = rotation if type(rotation) is int and rotation >= 0 else 0
     label, extra = variants[turn % len(variants)]
     base = SEGMENTS[segment]
@@ -778,10 +825,14 @@ def synthetic_fixture(segment):
         "pe-technical-diligence": "a private equity acquisition requiring technology integration",
         "alumni-associations": "an alumni membership platform",
         "client-bd": "an unspecified business expansion for a synthetic client",
+        SRG_HEALTHCARE: (
+            "a Series B round to fund EHR and FHIR integrations while HITRUST is in progress"
+        ),
     }[segment]
     organization = {
         "pe-technical-diligence": "Synthetic Orchard Capital",
         "alumni-associations": "Synthetic Orchard Alumni Association",
+        SRG_HEALTHCARE: "Synthetic Orchard Health Tech",
     }.get(segment, "Synthetic Orchard")
     title = f"{organization} announces {topic}. Public contact: research@example.org, 608-555-0100."
     source = {
@@ -855,7 +906,7 @@ def proposal_packet(job, source, extraction, judgments, usage):
     answers = judgments["answers"]
     review = answers["disposition"]["choice"]
     supported = answers["claim_supported"]["noul"] >= 0.8
-    return {
+    packet = {
         "mode": "replay-only" if job.get("mode", "replay") == "replay" else "live",
         "tenant_id": job["tenant_id"],
         "segment": job["segment"],
@@ -902,12 +953,24 @@ def proposal_packet(job, source, extraction, judgments, usage):
         "contact_policy": "hold_pending_tenant_restriction_check",
         "usage": usage,
     }
+    if job.get("segment") == SRG_HEALTHCARE:
+        icp = current_profile().icp if current_profile() else None
+        family = None
+        try:
+            family = discovery_plan(SRG_HEALTHCARE, rotation=job.get("query_rotation", 0))[0]
+        except (TypeError, ValueError):
+            family = None
+        packet["offer_fit"] = offer_fit_for(extraction, icp, family)
+    return packet
 
 
 async def run_pipeline(job, emit=None):
+    bot = {"icp_dir": job["bot_icp_dir"]} if job.get("bot_icp_dir") else None
     profile = load_bot_profile(
         job.get("bot_id"),
-        config={"icp_dir": job["icp_dir"]} if job.get("icp_dir") else None,
+        tenant_id=job.get("tenant_id"),
+        directory=job.get("icp_dir"),
+        bot=bot,
     )
     token = activate(profile)
     try:
@@ -1133,7 +1196,15 @@ async def execute_pipeline(job, emit=None):
                     message="Organization is on the private do-not-prospect list; skipped judgment",
                 )
                 continue
-            ranked.append((screen_rank(source, extraction), len(ranked), source, extraction, used))
+            ranked.append(
+                (
+                    screen_rank(source, extraction, research_segment),
+                    len(ranked),
+                    source,
+                    extraction,
+                    used,
+                )
+            )
         if not ranked:
             reason = withheld[0]["reason"] if withheld else "no_supported_prospect"
             usage = {

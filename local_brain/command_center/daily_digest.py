@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import threading
 import time
@@ -31,6 +32,7 @@ from zoneinfo import ZoneInfo
 
 from local_brain.command_center import attention
 from local_brain.command_center import repository_tools as repos
+from local_brain.command_center.bd_lanes import format_bd_yield_section
 from local_brain.command_center.deployment_verification import verified_receipt
 
 MAX_BODY = 2_800
@@ -47,6 +49,30 @@ SHIPPED_WINDOW = timedelta(hours=24)
 SOURCE_TIMEOUT_SECONDS = 5.0
 MORNING_NOTE_TTL_SECONDS = 300.0
 DATA_UNAVAILABLE = "data_unavailable"
+
+
+def collect_bd_yield():
+    """Read today's per-lane BD yield. Missing conductor state is data_unavailable."""
+    try:
+        from local_brain.command_center.bd_conductor import BDConductor
+        from local_brain.command_center.bd_service import BDService
+
+        path = Path(
+            os.getenv(
+                "AIIA_BD_DATABASE",
+                str(Path(__file__).with_name("bd_data") / "conductor.sqlite3"),
+            )
+        )
+        if not path.is_file():
+            return DATA_UNAVAILABLE
+        config_path = os.getenv("AIIA_BD_CONFIG")
+        service = BDService(BDConductor(path, config_path if config_path else None))
+        lanes = service.snapshot().get("daily_summary", {}).get("lanes")
+        return lanes if isinstance(lanes, dict) else DATA_UNAVAILABLE
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError, sqlite3.Error):
+        return DATA_UNAVAILABLE
+
+
 PREFERRED_REPOS = ("aiia", "mindmoor", "sanction", "proxy-ai", "morrow", "mia")
 PR_LIST_LIMIT = 20
 PR_DETAIL_CAP = 8
@@ -2464,6 +2490,7 @@ def format_slack_digest(
     customer_evidence: list[CustomerEvidence] | None = None,
     run_counts: dict[str, int] | None = None,
     now: datetime | None = None,
+    bd_yield: dict[str, Any] | str | None = None,
 ) -> str:
     """Action-first Slack summary; detailed history remains in Studio."""
     catalog = list(products) if products is not None else load_products()
@@ -2812,6 +2839,11 @@ def format_slack_digest(
         lines.extend(["", f"{overflow} more {noun} · {more}"])
     if coverage:
         lines.extend(["", coverage])
+    if bd_yield is not None:
+        section = format_bd_yield_section(bd_yield, unavailable=bd_yield == DATA_UNAVAILABLE)
+        bits = [line[2:] for line in section[1:] if line.startswith("- ")]
+        if bits:
+            lines.extend(["", "BD research: " + " · ".join(bits[:5])])
     return "\n".join(lines)
 
 
@@ -2905,6 +2937,7 @@ def build_digest(
     products: Iterable[DigestProduct] | None = None,
     customers: Iterable[DigestCustomer] | None = None,
     customer_evidence: list[CustomerEvidence] | None = None,
+    bd_yield: dict[str, Any] | str | None = None,
 ) -> str:
     catalog = list(products) if products is not None else load_products()
     roster = list(customers) if customers is not None else load_customers()
@@ -2959,6 +2992,8 @@ def build_digest(
                     date=date,
                 )
             )
+    if bd_yield is not None:
+        lines += ["", *format_bd_yield_section(bd_yield, unavailable=bd_yield == DATA_UNAVAILABLE)]
     lines += [
         "",
         "Needs a decision",

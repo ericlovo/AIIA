@@ -154,6 +154,7 @@ export function BDConductor() {
                 <dd><svg aria-hidden="true" viewBox="0 0 42 34"><path fill={['#a5b7e6', '#78dcca', '#95afff', '#f4ae96'][index]} d={buildSparklineBarSegment(21, 26, 32 - 30 * value / peak, 32, 4)} /></svg>{metric(value)}</dd>
               </div>
             })}</dl>
+            {bot.yield_today && <p className="bd-muted">Today · {bot.yield_today.proposed} proposed · {bot.yield_today.inconclusive} inconclusive · {bot.yield_today.rejected} rejected · {bot.yield_today.failed} failed · {bot.yield_today.accepted} accepted</p>}
             {bot.counts.failed > 0 && <p className="bd-failure">{bot.counts.failed} failed · inspect live feed</p>}
             <details><summary>Bot budget</summary><BudgetReadout budget={bot.budgets} /></details>
           </article>)}
@@ -170,7 +171,7 @@ export function BDConductor() {
               {packets.length === 0 && <p className="bd-empty">No packets in this view yet. Completed research will appear here.</p>}
               <div className="bd-packets">{packets.map(packet => <article key={packet.id} id={`bd-packet-${packet.id}`} tabIndex={-1} className="bd-packet">
                 <div className="bd-packet-meta"><span>{packet.tenant_id} / {packet.segment}</span><span>{ageLabel(packet.created_at, now)} ago</span></div>
-                <h3>{packet.organization || 'Unnamed research result'}</h3><p className="bd-outcome-label">{outcomeLabel(packetOutcome(packet))}</p><p>{researchReason(packet.candidate_reason ?? (packetOutcome(packet) === 'supported' ? 'source_supported_candidate' : undefined))}</p>{packet.next_query && packetOutcome(packet) === 'inconclusive' && <p className="bd-next-query">Next query: {packet.next_query}</p>}<p>{packet.summary}</p>
+                <h3>{packet.organization || 'Unnamed research result'}</h3><p className="bd-outcome-label">{outcomeLabel(packetOutcome(packet))}</p><p>{researchReason(packet.candidate_reason ?? (packetOutcome(packet) === 'supported' ? 'source_supported_candidate' : undefined))}</p>{packet.offer_fit?.offer && <p className="bd-offer-fit">Offer fit: {packet.offer_fit.offer}{packet.offer_fit.reason ? ` — ${packet.offer_fit.reason}` : ''}</p>}{packet.next_query && packetOutcome(packet) === 'inconclusive' && <p className="bd-next-query">Next query: {packet.next_query}</p>}<p>{packet.summary}</p>
                 <div className="bd-tags"><span>{packet.mode}</span><span>{packet.review_status.replaceAll('_', ' ')}</span><span>{botName(packet.bot_id)}</span></div>
                 <details open={!!expanded[packet.id]} onToggle={event => { const open = event.currentTarget.open; setExpanded(current => current[packet.id] === open ? current : { ...current, [packet.id]: open }) }}><summary>Review evidence & contacts</summary><div className="bd-evidence">
                   {publicSource(packet.source_url) ? <a href={publicSource(packet.source_url)!} target="_blank" rel="noopener noreferrer">Open source evidence ↗</a> : <p>Source evidence unavailable</p>}

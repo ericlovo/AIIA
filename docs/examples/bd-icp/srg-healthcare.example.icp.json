@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "customer": "Example Digital Health Studio",
+  "bot_ids": ["srg-healthcare"],
+  "tenant_ids": ["synthetic-srg-healthcare"],
+  "updated": "2026-12-10",
+  "source": "operator",
+  "buyer_types": {
+    "hot": ["digital-health startups", "health-tech vendors with an engineering gap"],
+    "downweight": ["regional hospital systems as end buyers", "county and public employers"]
+  },
+  "employer_sectors": ["digital health", "health-tech software"],
+  "employer_size": "startup to mid-market vendor",
+  "geography": {
+    "priority_1": ["United States"],
+    "priority_2": ["Canada"],
+    "lower": ["other"]
+  },
+  "products": {
+    "EHR_FHIR": {
+      "name": "EHR/FHIR/HL7 integration"
+    },
+    "HITRUST": {
+      "name": "HIPAA/HITRUST-first engineering"
+    },
+    "AGENTS": {
+      "name": "Agentic workflow automation with governance"
+    }
+  },
+  "channels": {
+    "treat_as": "channel/partner, not end buyer",
+    "known": ["implementation partners", "cloud marketplaces"]
+  },
+  "signals": [
+    "funding round that mentions EHR integrations",
+    "HITRUST or SOC 2 in progress",
+    "new CTO",
+    "integration-engineer hiring",
+    "CMS-0057-F interoperability deadline"
+  ],
+  "stages_note": "Prefer named vendors with an engineering-gap trigger over hospital expansion news.",
+  "query_families": [
+    {
+      "id": "funding-ehr",
+      "label": "funding + EHR integrations",
+      "terms": ["series A", "series B", "EHR integration", "FHIR"]
+    },
+    {
+      "id": "hitrust-soc2",
+      "label": "HITRUST or SOC 2 in progress",
+      "terms": ["HITRUST", "SOC 2", "in progress"]
+    },
+    {
+      "id": "new-cto",
+      "label": "new CTO",
+      "terms": ["new CTO", "chief technology officer"]
+    },
+    {
+      "id": "integration-hiring",
+      "label": "integration-engineer hiring",
+      "terms": ["integration engineer", "hiring", "FHIR"]
+    },
+    {
+      "id": "cms-0057",
+      "label": "CMS-0057-F interoperability",
+      "terms": ["CMS-0057-F", "interoperability", "prior authorization"]
+    }
+  ],
+  "offers": [
+    {
+      "id": "ehr_fhir_hl7",
+      "name": "EHR/FHIR/HL7 integration",
+      "triggers": ["ehr", "fhir", "hl7", "cms-0057"]
+    },
+    {
+      "id": "hitrust_engineering",
+      "name": "HIPAA/HITRUST-first engineering",
+      "triggers": ["hitrust", "hipaa", "soc 2"]
+    },
+    {
+      "id": "fractional_cto_caio",
+      "name": "Fractional CTO/CAIO",
+      "triggers": ["new cto", "chief technology", "caio"]
+    },
+    {
+      "id": "workflow_sprint",
+      "name": "Workflow Automation Sprint",
+      "triggers": ["workflow", "automation", "integration engineer"]
+    }
+  ]
+}

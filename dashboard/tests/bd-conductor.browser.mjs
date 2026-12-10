@@ -9,7 +9,7 @@ await mkdir(output, { recursive: true })
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH })
 const budget = { tokens: { used: 1250, limit: 40000 }, calls: { used: 4, limit: 100 }, seconds: { used: 40, limit: 3600 } }
 const at = new Date().toISOString()
-const bots = ['Healthcare', 'PE technical diligence', 'Alumni & associations', 'Client BD'].map((name, i) => ({ id: `bot-${i}`, name, segment: name, tenant_id: `synthetic-${i}`, counts: { queued: 2, running: i === 0 ? 1 : 0, completed: 1, failed: 0 }, budgets: budget }))
+const bots = ['Healthcare', 'PE technical diligence', 'Alumni & associations', 'Client BD'].map((name, i) => ({ id: `bot-${i}`, name, segment: name, tenant_id: `synthetic-${i}`, counts: { queued: 2, running: i === 0 ? 1 : 0, completed: 1, failed: 0 }, budgets: budget, yield_today: { proposed: 1, inconclusive: 0, rejected: 0, failed: 0, accepted: 0 } }))
 const snapshot = {
   mode: 'replay', schedule_enabled: false, kill_switch: false,
   status_banner: { state: 'paused_schedule_off', label: 'Paused: schedule off' },
@@ -17,7 +17,7 @@ const snapshot = {
   bots, budget,
   jobs: [{ id: 'queue-1', bot_id: 'bot-1', tenant_id: 'synthetic-1', segment: 'PE technical diligence', state: 'queued', step: 'queued', created_at: at, started_at: null, heartbeat_at: null }, { id: 'job-1', bot_id: 'bot-0', tenant_id: 'synthetic-0', segment: 'Healthcare', state: 'running', step: 'Extracting public evidence', created_at: at, started_at: at, heartbeat_at: at }],
   events: [{ id: 'event-1', kind: 'job_running', message: 'Research started from recorded public evidence.', created_at: at, bot_id: 'bot-0', job_id: 'job-1' }],
-  packets: [{ id: 'packet-1', index: 0, candidate_status: 'supported', candidate_reason: 'source_supported_candidate', job_id: 'previous-job', bot_id: 'bot-0', tenant_id: 'synthetic-0', segment: 'Healthcare', created_at: at, mode: 'replay', review_status: 'human_review_required', organization: 'Synthetic Health Group', source_url: 'https://example.com/research', source_quote: 'Synthetic source quotation for review.', emails: ['research@example.com'], phones: ['+1 202-555-0100'], signals: ['Expansion announcement in recorded source.'], insights: ['Explore demand for intake automation.'], summary: 'Synthetic evidence packet for review. This is not a real prospect.' }],
+  packets: [{ id: 'packet-1', index: 0, candidate_status: 'supported', candidate_reason: 'source_supported_candidate', job_id: 'previous-job', bot_id: 'bot-0', tenant_id: 'synthetic-0', segment: 'Healthcare', created_at: at, mode: 'replay', review_status: 'human_review_required', organization: 'Synthetic Health Group', source_url: 'https://example.com/research', source_quote: 'Synthetic source quotation for review.', emails: ['research@example.com'], phones: ['+1 202-555-0100'], signals: ['Expansion announcement in recorded source.'], insights: ['Explore demand for intake automation.'], summary: 'Synthetic evidence packet for review. This is not a real prospect.', offer_fit: { offer: 'EHR/FHIR/HL7 integration', reason: 'Public evidence mentions fhir, which maps to EHR/FHIR/HL7 integration.' } }],
   health: { qwen: { status: 'replay', detail: 'Recorded extraction' }, jev: { status: 'replay', detail: 'Recorded verdicts' }, managed_leads: { status: 'data_unavailable', detail: 'Staging API is not connected' } },
   model_activity: { qwen: { status: 'replay', active_jobs: [], calls: 0, completed: 0, replayed: 3, errors: 0, last_event_at: at, latency_ms: null }, jev: { status: 'replay', active_jobs: [], calls: 0, completed: 0, replayed: 2, errors: 0, last_event_at: at, latency_ms: null } },
   jev: { calls_per_minute: 2, verdict_mix: { Choice: 1, Score: 1, Noul: 0 }, latency_ms: null, errors: null },
@@ -77,6 +77,8 @@ try {
     await page.getByRole('status', { name: 'Conductor status' }).getByText('Paused: schedule off', { exact: true }).waitFor()
     await page.getByRole('region', { name: 'Daily research summary' }).getByText('Candidates proposed', { exact: true }).waitFor()
     await page.locator('.bd-packet').getByText('Synthetic Health Group', { exact: true }).waitFor()
+    await page.getByText('Offer fit: EHR/FHIR/HL7 integration', { exact: false }).waitFor()
+    await page.getByText('Today · 1 proposed · 0 inconclusive · 0 rejected · 0 failed · 0 accepted').first().waitFor()
     assert.deepEqual(await page.locator('.bd-lane-outcomes').first().locator('dd').allTextContents(), ['2', '1', '1', '0'])
     await page.getByText('Live', { exact: true }).waitFor()
     await page.getByRole('region', { name: 'Work queue', exact: true }).getByText('PE technical diligence', { exact: true }).first().waitFor()
@@ -132,6 +134,8 @@ try {
     await page.getByRole('button', { name: 'Restore', exact: true }).click()
     await page.getByRole('combobox', { name: 'Packet review status' }).selectOption('human_review_required')
     await page.locator('.bd-packet').getByText('Synthetic Health Group', { exact: true }).waitFor()
+    await page.getByText('Offer fit: EHR/FHIR/HL7 integration', { exact: false }).waitFor()
+    await page.getByText('Today · 1 proposed · 0 inconclusive · 0 rejected · 0 failed · 0 accepted').first().waitFor()
     const live = structuredClone(current)
     live.mode = 'live'
     live.health.qwen.status = 'available'
