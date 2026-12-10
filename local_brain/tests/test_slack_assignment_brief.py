@@ -88,7 +88,7 @@ def test_brief_uses_the_proposal_heading_and_keeps_the_rest_of_the_output_in_stu
             )
         ],
     )
-    assert "Review the proposed configuration for Delivery Watch." in text
+    assert "Review the proposed configuration for Delivery Watch" in text
     assert "before scheduling resumes" not in text
     assert "private body" not in text
     text = brief([assignment(result="## Proposed Configuration for <@everyone>\nprivate body")])
@@ -173,4 +173,5 @@ def test_digest_links_saved_decision_to_its_own_inbox_record():
         customers=[],
         inbox_items=[{"id": "capture/1", "source": "slack", "text": "Approve the pilot?"}],
     )
-    assert "Approve the pilot?" in text and "#/inbox/capture%2F1|Open idea>" in text
+    assert "Approve the pilot?" in text and "#/inbox/capture%2F1|Approve the pilot?>" in text
+    assert "Open idea>" not in text

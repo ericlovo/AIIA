@@ -35,6 +35,7 @@ from local_brain.command_center.deployment_verification import verified_receipt
 
 MAX_BODY = 2_800
 SLACK_BODY_MAX = 3_000
+SLACK_VISIBLE_MAX = 12
 VERDICT_CHARS = 80
 NOTE_CHARS = 90
 DIGEST_LINE_MAX = 200
@@ -44,9 +45,41 @@ DECISION_LIMIT = 5
 DECISION_CHARS = 90
 TITLE_CHARS = 36
 SHIPPED_WINDOW = timedelta(hours=24)
+SLACK_STALE_AFTER = timedelta(days=3)
 SOURCE_TIMEOUT_SECONDS = 5.0
 MORNING_NOTE_TTL_SECONDS = 300.0
 DATA_UNAVAILABLE = "data_unavailable"
+# Lower urgency is shown first. Gates (merge, undraft, spend, promote, legal)
+# outrank reviews; blockers outrank in-progress noise.
+U_GATE = 0
+U_TEST = 4
+U_CONFLICT = 8
+U_DECIDE = 10
+U_FAIL = 12
+U_UNBLOCK = 14
+U_REVIEW = 20
+U_DRIFT = 24
+U_PAUSED = 28
+U_MOVING = 40
+U_EARLIER = 45
+U_DELIVERY = 60
+_ACTION_VERB = re.compile(
+    r"^(review|verify|check|decide|approve|merge|inspect|choose|confirm|recover)\b",
+    re.I,
+)
+_FAILED_NODE = re.compile(
+    r"^(?:FAILED|ERROR)(?: \[\d+\])? (\S+)|(\S+) (?:FAILED|ERROR)\b",
+    re.M,
+)
+_COVERAGE_HINTS = {
+    DATA_UNAVAILABLE: "read timed out — retry from Studio",
+    "github_api_unavailable": "GitHub could not be read — check gh auth or a token",
+    "github_api_unexpected_shape": "GitHub returned an unexpected response",
+    "github_origin_missing": "checkout has no GitHub origin",
+    "git_head_failed": "local git could not be read",
+    "git_behind_main_failed": "could not compare to main",
+    "git_recent_commits_failed": "could not read recent commits",
+}
 PREFERRED_REPOS = ("aiia", "mindmoor", "sanction", "proxy-ai", "morrow", "mia")
 PR_LIST_LIMIT = 20
 PR_DETAIL_CAP = 8
@@ -225,6 +258,7 @@ class PullSignal:
     head_ref: str = ""
     labels: tuple[str, ...] = ()
     updated_at: str = ""
+    created_at: str = ""
     review_requested: bool = False
 
 
@@ -257,6 +291,18 @@ class DigestResult:
     evidence: list[RepoEvidence]
     failures: tuple[str, ...] = ()
     customer_evidence: list[CustomerEvidence] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class SlackEntry:
+    """One Slack digest bullet. ``action`` is already escaped mrkdwn."""
+
+    owner: str
+    action: str
+    key: str
+    urgency: int = U_REVIEW
+    waited: timedelta | None = None
+    seq: int = 0
 
 
 @dataclass
@@ -949,6 +995,7 @@ def _pull_from_row(row: dict[str, Any]) -> PullSignal | None:
         head_ref=str(head.get("ref") or row.get("head_ref") or "").strip(),
         labels=_label_names(row.get("labels")),
         updated_at=str(row.get("updated_at") or ""),
+        created_at=str(row.get("created_at") or ""),
         review_requested=bool(row.get("requested_reviewers") or row.get("requested_teams")),
     )
 
@@ -2449,6 +2496,168 @@ def _proposed_change(result: str) -> str:
     return "Review the proposed " + escape(subject) + "."
 
 
+def failing_test_names(output: str, *, limit: int = 3) -> list[str]:
+    """Short names from pytest FAILED/ERROR lines. Skips the summary row."""
+    names: list[str] = []
+    seen: set[str] = set()
+    for match in _FAILED_NODE.finditer(output or ""):
+        nodeid = (match.group(1) or match.group(2) or "").strip()
+        if not nodeid or nodeid.lower() in {"failed", "error", "errors"}:
+            continue
+        if " in " in nodeid:
+            continue
+        short = nodeid.split("::")[-1].strip() or nodeid
+        if "/" in short and short.endswith(".py"):
+            short = Path(short).name
+        if not short or short in seen:
+            continue
+        seen.add(short)
+        names.append(short)
+        if len(names) >= limit:
+            break
+    return names
+
+
+def _review_action(subject: str) -> str:
+    text = " ".join(str(subject or "").split())
+    if not text:
+        return "Review this work"
+    if _ACTION_VERB.match(text):
+        return text
+    return f"Review {text}"
+
+
+def _slack_href(url: str, label: str) -> str:
+    if not url:
+        return label
+    return f"<{url}|{label}>"
+
+
+def _waited_since(stamp: Any, clock: datetime) -> timedelta | None:
+    when = stamp if isinstance(stamp, datetime) else _parse_stamp(stamp)
+    if when is None or when > clock:
+        return None
+    return clock - when
+
+
+def _pull_waited(pull: PullSignal, clock: datetime) -> timedelta | None:
+    return _waited_since(pull.created_at or pull.updated_at, clock)
+
+
+def _age_label(waited: timedelta) -> str:
+    hours = max(0, int(waited.total_seconds() // 3600))
+    if hours < 1:
+        return "<1h"
+    if hours < 24:
+        return f"{hours}h"
+    return f"{hours // 24}d"
+
+
+def _decision_urgency(text: str) -> int:
+    lower = text.lower()
+    if re.search(r"\b(legal|counsel|contract)\b", lower):
+        return U_GATE
+    if re.search(r"\b(spend|invoice|payment|budget)\b", lower):
+        return U_GATE
+    if re.search(r"\b(promote|go-live|undraft)\b", lower):
+        return U_GATE
+    if re.search(r"\bmerge\b", lower):
+        return U_GATE
+    if re.search(r"\b(decide|choose|approve)\b", lower):
+        return U_DECIDE
+    return U_REVIEW
+
+
+def _entry_sort_key(entry: SlackEntry) -> tuple[int, float, int]:
+    waited = -(entry.waited.total_seconds()) if entry.waited else 0.0
+    return (entry.urgency, waited, entry.seq)
+
+
+def _unique_entries(entries: list[SlackEntry], *, sort: bool = True) -> list[SlackEntry]:
+    seen: set[str] = set()
+    unique: list[SlackEntry] = []
+    for entry in entries:
+        if entry.key in seen:
+            continue
+        seen.add(entry.key)
+        unique.append(entry)
+    if sort:
+        unique.sort(key=_entry_sort_key)
+    return unique
+
+
+def _render_entry(entry: SlackEntry) -> str:
+    suffix = ""
+    if entry.waited is not None:
+        label = _age_label(entry.waited)
+        if entry.waited >= SLACK_STALE_AFTER:
+            label = f"stale {label}"
+        suffix = f" · {label}"
+    owner = escape(_short_title(entry.owner, 60))
+    return f"• *{owner}* — {entry.action}{suffix}"
+
+
+def slack_coverage_line(
+    catalog: Iterable[DigestProduct],
+    evidence: dict[str, RepoEvidence],
+) -> str:
+    """Why a watched repo is missing, plus what would fix it. Empty if nothing to do."""
+    notes: list[str] = []
+    for product in catalog:
+        note = _coverage_note(product, evidence.get(product.mount))
+        if note:
+            notes.append(note)
+    if not notes:
+        return ""
+    shown = notes[:3]
+    extra = f" (+{len(notes) - 3} more)" if len(notes) > 3 else ""
+    if len(shown) == 1:
+        return f"Repo coverage: {shown[0]}{extra}."
+    return f"Repo coverage: {'; '.join(shown)}{extra}."
+
+
+def _coverage_note(product: DigestProduct, evidence: RepoEvidence | None) -> str | None:
+    name = escape(_short_title(product.name, 40))
+    if evidence is None:
+        if not product.mount and not product.github:
+            return None
+        return f"{name} not read this run — mount the repo or confirm GitHub access"
+    if evidence.complete:
+        return None
+    for code in evidence.failures:
+        hint = _COVERAGE_HINTS.get(code)
+        if hint:
+            return f"{name}: {hint}"
+    if not evidence.mounted and not evidence.remote:
+        return None
+    return f"{name}: evidence incomplete"
+
+
+def _lead_line(
+    decisions: list[SlackEntry],
+    previous_keys: set[str] | None,
+) -> str:
+    count = len(decisions)
+    if count == 0:
+        return ""
+    line = "1 decision needs you" if count == 1 else f"{count} decisions need you"
+    if previous_keys:
+        new = sum(1 for item in decisions if item.key not in previous_keys)
+        if new:
+            line += f", {new} new since yesterday"
+    return line
+
+
+def _delta_line(current_keys: Iterable[str], previous_keys: set[str] | None) -> str:
+    if not previous_keys:
+        return ""
+    current = set(current_keys)
+    new = len(current - previous_keys)
+    resolved = len(previous_keys - current)
+    still = len(current & previous_keys)
+    return f"Changed since yesterday: {new} new, {resolved} resolved, {still} still open."
+
+
 def format_slack_digest(
     *,
     date: str,
@@ -2464,30 +2673,85 @@ def format_slack_digest(
     customer_evidence: list[CustomerEvidence] | None = None,
     run_counts: dict[str, int] | None = None,
     now: datetime | None = None,
+    previous_keys: Iterable[str] | None = None,
 ) -> str:
     """Action-first Slack summary; detailed history remains in Studio."""
+    body, _keys = build_slack_digest(
+        date=date,
+        agents=agents,
+        assignments=assignments,
+        loops=loops,
+        tasks=tasks,
+        inbox_counts=inbox_counts,
+        repo_evidence=repo_evidence,
+        inbox_items=inbox_items,
+        products=products,
+        customers=customers,
+        customer_evidence=customer_evidence,
+        run_counts=run_counts,
+        now=now,
+        previous_keys=previous_keys,
+    )
+    return body
+
+
+def build_slack_digest(
+    *,
+    date: str,
+    agents: list[dict],
+    assignments: list[dict],
+    loops: dict,
+    tasks: list[dict],
+    inbox_counts: dict[str, int],
+    repo_evidence: list[RepoEvidence] | None = None,
+    inbox_items: list[dict] | None = None,
+    products: Iterable[DigestProduct] | None = None,
+    customers: Iterable[DigestCustomer] | None = None,
+    customer_evidence: list[CustomerEvidence] | None = None,
+    run_counts: dict[str, int] | None = None,
+    now: datetime | None = None,
+    previous_keys: Iterable[str] | None = None,
+) -> tuple[str, tuple[str, ...]]:
+    """Return Slack mrkdwn and stable item keys for the day-over-day delta."""
     catalog = list(products) if products is not None else load_products()
     roster = list(customers) if customers is not None else load_customers()
     evidence = {row.repo_id: row for row in (repo_evidence or [])}
-    decisions: list[str] = []
-    merge_reviews: list[str] = []
-    earlier_reports: list[str] = []
-    blockers: list[str] = []
-    drift: list[str] = []
-    moving: list[str] = []
-    merged: list[str] = []
-    deployed: list[str] = []
-    provider: list[str] = []
-    missing: list[str] = []
+    decisions: list[SlackEntry] = []
+    merge_reviews: list[SlackEntry] = []
+    earlier_reports: list[SlackEntry] = []
+    blockers: list[SlackEntry] = []
+    drift: list[SlackEntry] = []
+    moving: list[SlackEntry] = []
+    merged: list[SlackEntry] = []
+    deployed: list[SlackEntry] = []
+    provider: list[SlackEntry] = []
     clock = now or datetime.now(timezone.utc)
     if clock.tzinfo is None:
         clock = clock.replace(tzinfo=timezone.utc)
     studio = str((_config_payload() or {}).get("studio_url") or "").rstrip("/")
     if len(studio) > 255 or not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]+)?", studio):
         studio = ""
+    prior = set(previous_keys) if previous_keys else None
+    seq = 0
 
-    def row(name: str, message: str) -> str:
-        return f"• *{escape(_short_title(name, 60))}* — {message}"
+    def entry(
+        owner: str,
+        action: str,
+        key: str,
+        *,
+        urgency: int = U_REVIEW,
+        waited: timedelta | None = None,
+    ) -> SlackEntry:
+        nonlocal seq
+        seq += 1
+        return SlackEntry(
+            owner=str(owner or "Studio"),
+            action=action,
+            key=key,
+            urgency=urgency,
+            waited=waited,
+            seq=seq,
+        )
 
     seen_comparisons = set()
 
@@ -2513,7 +2777,14 @@ def format_slack_digest(
             message += f" <https://github.com/{slug}/branches|Browse branches>"
         elif studio:
             message += f" <{studio}/#/projects|Open projects>"
-        drift.append(row(owner, message))
+        drift.append(
+            entry(
+                owner,
+                message,
+                key=f"drift:{signal.repo_id or slug}:{base or signal.ref}:{head}",
+                urgency=U_DRIFT,
+            )
+        )
 
     def pull_label(product: DigestProduct, pull: PullSignal) -> str:
         number = f"#{pull.number}"
@@ -2522,67 +2793,171 @@ def format_slack_digest(
         return f"{number} {escape(_short_title(pull.title, 180))}".rstrip()
 
     for task in tasks:
-        if task.get("last_status") == "failed":
-            counts = re.fullmatch(
-                r"FAILED: (\d+ passed, \d+ failed, \d+ errors)", str(task.get("last_result") or "")
+        if task.get("last_status") != "failed":
+            continue
+        result = str(task.get("last_result") or "")
+        counts = re.fullmatch(
+            r"FAILED: (\d+) passed, (\d+) failed, (\d+) errors",
+            result,
+        )
+        names = failing_test_names(str(task.get("last_output") or ""))
+        if counts:
+            failed_n = int(counts[2])
+            if names:
+                listed = ", ".join(f"`{name}`" for name in names)
+                extra = f" +{failed_n - len(names)} more" if failed_n > len(names) else ""
+                message = f"{failed_n} failed: {listed}{extra}."
+            else:
+                message = f"{failed_n} tests failed ({counts[1]} passed)."
+        else:
+            message = "failed."
+        url = ""
+        if studio and task.get("task_id"):
+            task_id = quote(str(task["task_id"]), safe="")
+            url = f"{studio}/#/today?task={task_id}"
+        action = message.rstrip(".")
+        if url:
+            action += ". " + _slack_href(url, "Inspect the run")
+        else:
+            action += "."
+        blockers.append(
+            entry(
+                task.get("name") or "Scheduled task",
+                action,
+                key=f"task:{task.get('task_id') or task.get('name')}",
+                urgency=U_TEST,
+                waited=_waited_since(task.get("last_run"), clock),
             )
-            message = counts[1] if counts else "failed"
-            link = ""
-            if studio and task.get("task_id"):
-                task_id = quote(str(task["task_id"]), safe="")
-                link = f" <{studio}/#/today?task={task_id}|Inspect run>"
-            blockers.append(
-                row(
-                    task.get("name") or "Scheduled task",
-                    message + ". Inspect the run before retrying." + link,
-                )
-            )
+        )
 
     for product in catalog:
         ev = evidence.get(product.mount)
-        if not _evidence_has_pulls(ev) or not ev.complete:
-            missing.append(escape(_short_title(product.name, 60)))
         if not ev:
             continue
         if ev.failing_ci:
-            action = "Investigate failing CI on main"
+            url = ""
             if repos._GITHUB_SLUG.fullmatch(product.github):
-                action += f" <https://github.com/{product.github}/actions?query=branch%3Amain|Open checks>"
-            blockers.append(row(product.name, action))
+                url = f"https://github.com/{product.github}/actions?query=branch%3Amain"
+            blockers.append(
+                entry(
+                    product.name,
+                    _slack_href(url, "Investigate failing CI on main"),
+                    key=f"ci:{product.id}:main",
+                    urgency=U_TEST,
+                )
+            )
         for pull in ev.open_pulls:
             if not _pull_counts_as_blocker(pull, product.holds):
                 continue
             change = pull_label(product, pull)
+            waited = _pull_waited(pull, clock)
+            pr_key = f"pr:{product.id}:{pull.number}"
             if _pull_conflicted(pull):
-                blockers.append(row(product.name, f"Resolve the conflict on {change}"))
+                blockers.append(
+                    entry(
+                        product.name,
+                        f"Resolve the conflict on {change}",
+                        key=f"{pr_key}:conflict",
+                        urgency=U_CONFLICT,
+                        waited=waited,
+                    )
+                )
             elif pull.checks in {"failure", "error"}:
-                blockers.append(row(product.name, f"Fix failing checks on {change}"))
+                blockers.append(
+                    entry(
+                        product.name,
+                        f"Fix failing checks on {change}",
+                        key=f"{pr_key}:checks",
+                        urgency=U_TEST,
+                        waited=waited,
+                    )
+                )
             elif pull.mergeable_state == "unstable":
-                moving.append(row(product.name, f"Check results unconfirmed · {change}"))
+                moving.append(
+                    entry(
+                        product.name,
+                        f"Waiting on checks for {change}",
+                        key=f"{pr_key}:unstable",
+                        urgency=U_MOVING,
+                        waited=waited,
+                    )
+                )
             elif pull.mergeable_state == "blocked":
-                blockers.append(row(product.name, f"Check merge requirements on {change}"))
+                blockers.append(
+                    entry(
+                        product.name,
+                        f"Unblock merge of {change}",
+                        key=f"{pr_key}:blocked",
+                        urgency=U_UNBLOCK,
+                        waited=waited,
+                    )
+                )
             elif pull.review_requested:
-                moving.append(row(product.name, f"Awaiting review: {change}"))
+                moving.append(
+                    entry(
+                        product.name,
+                        f"Waiting on review of {change}",
+                        key=f"{pr_key}:review",
+                        urgency=U_MOVING,
+                        waited=waited,
+                    )
+                )
             elif product.asks and ev.complete and _eric_owned_ready(pull):
-                merge_reviews.append(row(product.name, f"Review for merge: {change}"))
+                merge_reviews.append(
+                    entry(
+                        product.name,
+                        f"Merge {change}",
+                        key=f"{pr_key}:merge",
+                        urgency=U_GATE,
+                        waited=waited,
+                    )
+                )
             else:
                 updated = _parse_stamp(pull.updated_at)
                 if updated and clock - SHIPPED_WINDOW <= updated <= clock:
-                    moving.append(row(product.name, f"Updated {change}"))
+                    moving.append(
+                        entry(
+                            product.name,
+                            f"Updated {change}",
+                            key=f"{pr_key}:updated",
+                            urgency=U_MOVING,
+                            waited=waited,
+                        )
+                    )
         for signal in ev.drift:
             add_drift(product.name, signal, product.github)
         for pull in ev.merged_prs:
             change = pull_label(product, pull)
+            pr_key = f"pr:{product.id}:{pull.number}:merged"
             if pull.number in ev.verified_deployments:
                 target = escape(_short_title(ev.verified_deployments[pull.number], 40))
-                deployed.append(row(product.name, f"Verified live · {change} ({target})"))
+                deployed.append(
+                    entry(
+                        product.name,
+                        f"Verified live · {change} ({target})",
+                        key=pr_key,
+                        urgency=U_DELIVERY,
+                    )
+                )
             elif pull.number in ev.provider_deployments:
                 target = escape(_short_title(ev.provider_deployments[pull.number], 40))
                 provider.append(
-                    row(product.name, f"Provider reported deployment · {change} ({target})")
+                    entry(
+                        product.name,
+                        f"Provider reported deployment · {change} ({target})",
+                        key=pr_key,
+                        urgency=U_DELIVERY,
+                    )
                 )
             else:
-                merged.append(row(product.name, f"Merged · {change} (deployment unverified)"))
+                merged.append(
+                    entry(
+                        product.name,
+                        f"Merged · {change} (deployment unverified)",
+                        key=pr_key,
+                        urgency=U_DELIVERY,
+                    )
+                )
 
     clients = {customer.id: customer.name for customer in roster}
     owners = {}
@@ -2599,11 +2974,17 @@ def format_slack_digest(
                 external_schedules[agent.get("id")] = _parse_stamp(agent.get("updated_at"))
                 continue
             name = escape(_short_title(agent.get("name") or "Agent", 80))
-            link = ""
+            url = ""
             if studio and agent.get("id"):
                 agent_id = quote(str(agent["id"]), safe="")
-                link = f" <{studio}/#/bots/{agent_id}|Open bot>"
-            paused[agent.get("id")] = row(owner, f"Review the paused schedule for {name}." + link)
+                url = f"{studio}/#/bots/{agent_id}"
+            paused[agent.get("id")] = entry(
+                owner,
+                _slack_href(url, f"Review the paused schedule for {name}"),
+                key=f"agent:{agent.get('id')}:paused",
+                urgency=U_PAUSED,
+                waited=_waited_since(agent.get("updated_at") or agent.get("last_run_at"), clock),
+            )
 
     seen = attention.acknowledged_keys(assignments)
     for item in assignments:
@@ -2627,33 +3008,36 @@ def format_slack_digest(
             if client_id
             else owners.get(item.get("agent_id"), "Studio")
         )
-        link = ""
+        url = ""
         if studio and item.get("id"):
             assignment_id = quote(str(item["id"]), safe="")
-            link = f" <{studio}/#/assignments/{assignment_id}|Open work>"
+            url = f"{studio}/#/assignments/{assignment_id}"
         check = item.get("source_kind") == "loop_check"
-        subject = escape(_short_title(title or "Agent run", 120))
+        subject_raw = _short_title(title or "Agent run", 120)
         if check:
             name = title.removeprefix("Check failed: ").strip()
-            subject = escape(_short_title(name or "Scheduled check", 120))
+            subject_raw = _short_title(name or "Scheduled check", 120)
+        subject = escape(subject_raw)
         status = item.get("status")
         result = str(item.get("result") or "")
+        waited = _waited_since(item.get("completed_at") or item.get("updated_at"), clock)
+        item_key = f"assignment:{item.get('id') or item.get('agent_id') or 'item'}:{subject_raw}"
         blocker = ""
         if item.get("recovery_pending") or (
             item.get("attempt_id") and not item.get("completed_run_id")
         ):
-            blocker = f"Recover the saved output for {subject}."
+            blocker = f"Recover the saved output for {subject}"
         elif status == "failed":
             if check:
                 reasons = (
                     str(item.get("error") or "").removeprefix("check_incomplete: ").split(", ")
                 )
                 cause = " (GitHub timed out)" if "github_api_timeout" in reasons else ""
-                blocker = f"{subject} could not complete its check{cause}. Inspect before retrying."
+                blocker = f"{subject} could not complete its check{cause}. Inspect before retrying"
             else:
-                blocker = f"{subject} failed. Inspect before retrying."
+                blocker = f"{subject} failed. Inspect before retrying"
         elif status == "completed" and not result.strip() and title:
-            blocker = f"{subject} returned no output. Inspect the run."
+            blocker = f"{subject} returned no output. Inspect the run"
         elif (
             not _agent_waiting(item)
             or not title
@@ -2678,7 +3062,15 @@ def format_slack_digest(
                 "Verify the RFP source collector, then decide whether to enable daily Slack alerts."
             )
         if blocker:
-            blockers.append(row(owner, blocker + link))
+            blockers.append(
+                entry(
+                    owner,
+                    _slack_href(url, blocker.rstrip(".")),
+                    key=item_key,
+                    urgency=U_FAIL,
+                    waited=waited,
+                )
+            )
             paused.pop(item.get("agent_id"), None)
             continue
         proposals = _proposal_options(result)
@@ -2690,11 +3082,21 @@ def format_slack_digest(
                 when = completed.astimezone(ZoneInfo("America/Chicago"))
                 day = f"{when:%b} {when.day}"
                 ask = (
-                    f"Check whether the {day} proposal still needs work."
+                    f"Check whether the {day} proposal still needs work"
                     if len(proposals) == 1
-                    else f"Check which of the {len(proposals)} proposals from {day} still need work."
+                    else (
+                        f"Check which of the {len(proposals)} proposals from {day} still need work"
+                    )
                 )
-                earlier_reports.append(row(owner, ask + link))
+                earlier_reports.append(
+                    entry(
+                        owner,
+                        _slack_href(url, ask),
+                        key=item_key,
+                        urgency=U_EARLIER,
+                        waited=waited,
+                    )
+                )
                 continue
             examples = ", ".join(
                 f"“{escape(_short_title(option, 66))}”" for option in proposals[:2]
@@ -2702,17 +3104,27 @@ def format_slack_digest(
             if len(proposals) == 1:
                 message = "Decide whether to develop " + examples
             else:
-                message = f"Choose which of {len(proposals)} proposals to develop."
-                message += f" Options include {examples}."
+                message = f"Choose which of {len(proposals)} proposals to develop"
+                message += f". Options include {examples}"
+            urgency = U_DECIDE
         else:
             proposed = _proposed_change(result)
             if proposed:
-                message = proposed
+                message = proposed.rstrip(".")
             elif check:
-                message = f"Review the latest check from {subject}."
+                message = escape(f"Review the latest check from {subject_raw}")
             else:
-                message = "Review " + subject
-        decisions.append(row(owner, message + link))
+                message = escape(_short_title(_review_action(subject_raw), 120))
+            urgency = _decision_urgency(message)
+        decisions.append(
+            entry(
+                owner,
+                _slack_href(url, message),
+                key=item_key,
+                urgency=urgency,
+                waited=waited,
+            )
+        )
     blockers.extend(paused.values())
 
     customer_rows = {item.customer_id: item for item in (customer_evidence or [])}
@@ -2755,64 +3167,77 @@ def format_slack_digest(
             if re.match(r"^(?:please )?merge\b", first, re.I) and _PR_MENTION.search(first):
                 continue
             source = "slack" if item.get("source") == "slack" else "loops"
-            link = f" <{studio}/#/inbox?source={source}|Open inbox>" if studio else ""
+            url = f"{studio}/#/inbox?source={source}" if studio else ""
             if studio and item.get("id"):
                 idea_id = quote(str(item["id"]), safe="")
-                link = f" <{studio}/#/inbox/{idea_id}|Open idea>"
-            decisions.append(row(product.name if product else "Inbox", escape(first) + link))
+                url = f"{studio}/#/inbox/{idea_id}"
+            decisions.append(
+                entry(
+                    product.name if product else "Inbox",
+                    _slack_href(url, escape(first)),
+                    key=f"inbox:{item.get('id') or first}",
+                    urgency=_decision_urgency(first),
+                    waited=_waited_since(item.get("created_at") or item.get("updated_at"), clock),
+                )
+            )
 
-    lines = [f"*AIIA · {slack_header_date(date)}*"]
+    decision_rows = _unique_entries(decisions + merge_reviews)
+    blocked_rows = _unique_entries(blockers + drift)
+    moving_rows = _unique_entries(moving)
+    earlier_rows = _unique_entries(earlier_reports)
+    delivery_rows = _unique_entries(deployed + provider + merged, sort=False)
     sections = (
-        ("Decisions", decisions + merge_reviews),
-        ("Blocked", blockers + drift),
-        ("Delivery", deployed),
-        ("Delivery", provider),
-        ("Delivery", merged),
-        ("Earlier reports awaiting review", earlier_reports),
-        ("In progress", moving),
+        ("Decisions", decision_rows),
+        ("Blocked", blocked_rows),
+        ("In progress", moving_rows),
+        ("Earlier reports awaiting review", earlier_rows),
+        ("Delivery", delivery_rows),
     )
-    # Keep the daily post scannable even when a single repository is busy.
-    coverage = ""
-    if missing:
-        names = ", ".join(missing[:5])
-        if len(missing) > 5:
-            names += f" and {len(missing) - 5} more"
-        coverage = f"Repo coverage incomplete: {names}."
+    nonempty = [(heading, rows) for heading, rows in sections if rows]
+    all_keys = tuple(item.key for _, rows in nonempty for item in rows)
+    coverage = slack_coverage_line(catalog, evidence)
     more = f"<{studio}/#/note|More in Studio>" if studio else "More in Studio"
-    budget = SLACK_BODY_MAX - len(coverage) - len(more) - 40
-    nonempty = [(heading, list(dict.fromkeys(rows))) for heading, rows in sections if rows]
-    totals: dict[str, int] = {}
-    for heading, rows in nonempty:
-        totals[heading] = totals.get(heading, 0) + len(rows)
-    remaining = 7
-    overflow = 0
+    budget = SLACK_BODY_MAX - len(coverage) - len(more) - 80
+    lines = [f"*AIIA · {slack_header_date(date)}*"]
+    lead = _lead_line(decision_rows, prior)
+    delta = _delta_line(all_keys, prior)
+    if lead or delta:
+        lines.append("")
+        if lead:
+            lines.append(lead)
+        if delta:
+            lines.append(delta)
+    remaining = SLACK_VISIBLE_MAX
+    overflow_notes: list[str] = []
     last_heading = ""
     for index, (heading, unique) in enumerate(nonempty):
-        # Reserve a row for each later section so a busy queue cannot hide shipping.
-        limit = min(3, remaining - (len(nonempty) - index - 1))
+        later = len(nonempty) - index - 1
+        cap = len(unique) if heading == "Decisions" else min(len(unique), max(0, remaining - later))
         heading_line = f"*{heading}*"
-        if totals[heading] > 1:
-            heading_line += f" · {totals[heading]} total"
+        if len(unique) > 1:
+            heading_line += f" · {len(unique)} total"
         emitted = 0
-        for entry in unique:
-            if emitted == limit:
+        for item in unique:
+            if emitted >= cap:
                 break
+            rendered = _render_entry(item)
             prefix = [] if last_heading == heading else ["", heading_line]
-            if len("\n".join([*lines, *prefix, entry])) > budget:
-                continue
-            lines.extend([*prefix, entry])
+            if len("\n".join([*lines, *prefix, rendered])) > budget:
+                break
+            lines.extend([*prefix, rendered])
             emitted += 1
             last_heading = heading
         remaining -= emitted
-        overflow += len(unique) - emitted
-    if len(lines) == 1 and not coverage and not overflow:
+        omitted = len(unique) - emitted
+        if omitted:
+            overflow_notes.append(f"{omitted} more {heading.lower()}")
+    if len(lines) == 1 and not coverage and not overflow_notes:
         lines.extend(["", "No decisions, blockers or shipments recorded."])
-    if overflow:
-        noun = "item" if overflow == 1 else "items"
-        lines.extend(["", f"{overflow} more {noun} · {more}"])
+    if overflow_notes:
+        lines.extend(["", " · ".join([*overflow_notes, more])])
     if coverage:
         lines.extend(["", coverage])
-    return "\n".join(lines)
+    return "\n".join(lines), all_keys
 
 
 def build_morning_note(
