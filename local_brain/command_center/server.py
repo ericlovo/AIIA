@@ -1607,7 +1607,7 @@ def _assemble_morning_note() -> dict[str, Any]:
     inbox_items: list[dict] = []
     try:
         for source in (*LOCAL_PROPOSAL_SOURCES, "slack"):
-            if source == "digest":
+            if source in {"digest", "self_deploy"}:
                 continue
             page = inbox.list(status="unreviewed", source=source, attention="needs_you")
             inbox_items.extend(page.get("ideas") or [])

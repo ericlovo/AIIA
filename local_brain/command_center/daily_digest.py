@@ -32,6 +32,7 @@ from zoneinfo import ZoneInfo
 from local_brain.command_center import attention
 from local_brain.command_center import repository_tools as repos
 from local_brain.command_center.deployment_verification import verified_receipt
+from local_brain.command_center.self_deploy import format_attempt_line, latest_attempt_on_date
 
 MAX_BODY = 2_800
 SLACK_BODY_MAX = 3_000
@@ -2560,6 +2561,7 @@ def format_slack_digest(
     run_counts: dict[str, int] | None = None,
     now: datetime | None = None,
     lead_lines: list[str] | None = None,
+    self_deploy_attempts: Iterable[Any] | None = None,
 ) -> str:
     """Action-first Slack summary; detailed history remains in Studio."""
     catalog = list(products) if products is not None else load_products()
@@ -2857,6 +2859,14 @@ def format_slack_digest(
                 link = f" <{studio}/#/inbox/{idea_id}|Open idea>"
             decisions.append(row(product.name if product else "Inbox", escape(first) + link))
 
+    latest_deploy = latest_attempt_on_date(tuple(self_deploy_attempts or ()), date)
+    if latest_deploy:
+        message = format_attempt_line(latest_deploy).removeprefix("Mini deploy: ").strip()
+        if latest_deploy.status in {"blocked", "rolled_back"}:
+            blockers.append(row("Mini", escape(message)))
+        elif latest_deploy.status in {"deployed", "dry_run"}:
+            deployed.append(row("Mini", escape(message)))
+
     lines = [f"*AIIA · {slack_header_date(date)}*"]
     leads = [line for line in lead_lines or [] if line.strip()]
     sections = (
@@ -3005,6 +3015,7 @@ def build_digest(
     products: Iterable[DigestProduct] | None = None,
     customers: Iterable[DigestCustomer] | None = None,
     customer_evidence: list[CustomerEvidence] | None = None,
+    self_deploy_attempts: Iterable[Any] | None = None,
 ) -> str:
     catalog = list(products) if products is not None else load_products()
     roster = list(customers) if customers is not None else load_customers()
@@ -3028,6 +3039,9 @@ def build_digest(
                 failed_agents=failed,
             )
         )
+    lines.append(
+        format_attempt_line(latest_attempt_on_date(tuple(self_deploy_attempts or ()), date))
+    )
     if roster:
         lines += ["", "Customers"]
         for customer in roster:

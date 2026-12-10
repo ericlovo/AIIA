@@ -14,6 +14,7 @@ def test_new_routes_preserve_status_and_existing_human_work(tmp_path):
         ("backlog_steward", "verification"),
         ("slack", "needs_you"),
         ("unknown", "needs_you"),
+        ("self_deploy", "activity"),
     ]:
         idea = inbox.capture(
             text="Original evidence", source_key=source, source=source, project="aiia"
@@ -32,7 +33,14 @@ def test_new_routes_preserve_status_and_existing_human_work(tmp_path):
     assert inbox.list(attention="needs_you")["total"] == 3
     assert inbox.list(attention="verification")["total"] == 3
     assert inbox.get(review["id"])["text"] == "Different evidence"
-    assert inbox.list()["total"] == 7
+    assert inbox.list()["total"] == 8
+    blocked, _ = inbox.ingest(
+        text="Mini deploy: blocked — local commits ahead of origin/main",
+        source_key="self_deploy:block",
+        source="self_deploy",
+        project="aiia",
+    )
+    assert blocked["attention_lane"] == "needs_you"
     assert inbox.attention_preview()["counts"]["linked_work"] == 1
 
 

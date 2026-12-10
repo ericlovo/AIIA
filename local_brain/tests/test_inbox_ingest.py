@@ -145,6 +145,19 @@ def test_triage_refuses_slack_missing_rationale_and_needs_work_without_an_assign
     assert refused.json()["detail"] == "idea_not_triageable"
 
 
+def test_self_deploy_is_an_allowed_ingest_source(studio):
+    server, _, inbox = studio
+    response = ingest(
+        server,
+        source="self_deploy",
+        source_key="self_deploy:test",
+        text="Mini deploy: deployed abcabcab",
+    )
+    assert response.status_code == 200
+    assert response.json()["idea"]["source"] == "self_deploy"
+    assert inbox.list()["total"] == 1
+
+
 def test_a_loop_cannot_file_as_slack(studio):
     server, _, inbox = studio
 
