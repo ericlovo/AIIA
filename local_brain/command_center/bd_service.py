@@ -268,6 +268,54 @@ class BDService:
             self._active = None
         return True
 
+    async def export_approved(self):
+        """Push Desk-approved packets to the shadow ledger. No-op unless flagged."""
+        from .bd_ml_export import EXPORT_STATUS, EXPORT_TICK_CAP, export_flag_enabled, export_packet
+
+        if not export_flag_enabled():
+            return []
+        raw = self.store.snapshot()
+        if raw["kill_switch"]:
+            return []
+        submitted = []
+        for job in reversed(raw["jobs"]):
+            if len(submitted) >= EXPORT_TICK_CAP:
+                break
+            if job.get("state") != "completed" or job.get("mode") != "live":
+                continue
+            bot = self.store.bots.get(job.get("bot_id"))
+            if (
+                not bot
+                or bot["tenant_id"] != job["tenant_id"]
+                or bot["tenant_id"].startswith("synthetic-")
+            ):
+                continue
+            cfg = (bot.get("managed_leads") or {}).get("export") or {}
+            if cfg.get("enabled") is not True:
+                continue
+            reviews = job.get("packet_reviews") or {}
+            exports = job.get("packet_exports") or {}
+            result = job.get("result") or {}
+            packets = result.get("packets", [result] if result.get("organization") else [])
+            for index, packet in enumerate(packets):
+                if len(submitted) >= EXPORT_TICK_CAP:
+                    break
+                if reviews.get(str(index), {}).get("status") != EXPORT_STATUS:
+                    continue
+                if exports.get(str(index), {}).get("status") == "exported":
+                    continue
+                if not isinstance(packet, dict) or not packet.get("organization"):
+                    continue
+                outcome = await export_packet(
+                    bot, {**job, "segment": bot.get("segment")}, index, packet
+                )
+                if outcome.get("status") == "disabled":
+                    continue
+                self.store.record_export(job["id"], index, outcome)
+                exports[str(index)] = {"status": outcome.get("status")}
+                submitted.append(outcome)
+        return submitted
+
     def set_kill_switch(self, enabled):
         self.store.set_kill_switch(enabled)
         if enabled and self._active:
@@ -283,6 +331,7 @@ class BDService:
                 if raw["schedule_enabled"] and not raw["kill_switch"]:
                     self.enqueue_cycle()
                 await self.run_once()
+                await self.export_approved()
                 self.last_error = None
             except asyncio.CancelledError:
                 raise
@@ -728,6 +777,11 @@ class BDService:
         status, reason = candidate_assessment(
             packet, self.store.bots.get(job["bot_id"], {}).get("research_segment") or segment
         )
+        exports = job.get("packet_exports") if isinstance(job.get("packet_exports"), dict) else {}
+        export = exports.get(str(index), {})
+        export_status = export.get("status") if isinstance(export, dict) else None
+        if export_status not in {"exported", "export_failed", "egress_denied"}:
+            export_status = None
         return {
             "candidate_status": status,
             "candidate_reason": reason,
@@ -761,4 +815,8 @@ class BDService:
             "signals": strings("signals"),
             "insights": strings("insights"),
             "summary": packet.get("summary", ""),
+            "export_status": export_status,
+            "export_receipt_id": export.get("receipt_id")
+            if export_status == "exported" and isinstance(export, dict)
+            else None,
         }

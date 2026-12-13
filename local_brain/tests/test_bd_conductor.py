@@ -453,6 +453,41 @@ def test_managed_leads_optional_configuration_scoped(tmp_path):
         BDConductor(tmp_path / "invalid-segment.sqlite", config=config)
 
 
+def test_managed_leads_export_is_exact_and_off_by_default(tmp_path):
+    config = json.loads(CONFIG_PATH.read_text())
+    bot = config["bots"][0]
+    credential = str(tmp_path / "runner.json")
+    bot["managed_leads"] = {
+        "base_url": "https://managed-leads.vercel.app",
+        "client_id_env": "BD_CLIENT_ID",
+        "token_env": "BD_TOKEN",
+        "workspace_id": bot["tenant_id"],
+        "export": {"enabled": False, "credential_file": credential},
+    }
+    store = BDConductor(tmp_path / "export-off.sqlite", config=config)
+    assert store.bots["healthcare"]["managed_leads"]["export"]["enabled"] is False
+    bot["managed_leads"] = {"export": {"enabled": False, "credential_file": credential}}
+    BDConductor(tmp_path / "export-only.sqlite", config=config)
+    bot["managed_leads"]["export"]["enabled"] = True
+    with pytest.raises(ValueError, match="live mode"):
+        BDConductor(tmp_path / "replay-enabled.sqlite", config=config)
+    config["mode"] = "live"
+    with pytest.raises(ValueError, match="synthetic"):
+        BDConductor(tmp_path / "synthetic-enabled.sqlite", config=config)
+    bot["tenant_id"] = "workspace-export-test"
+    BDConductor(tmp_path / "live-enabled.sqlite", config=config)
+    for invalid in (
+        {"enabled": False},
+        {"enabled": False, "credential_file": "relative.json"},
+        {"enabled": False, "credential_file": credential, "token": "literal-secret"},
+        {"enabled": "true", "credential_file": credential},
+    ):
+        modified = copy.deepcopy(config)
+        modified["bots"][0]["managed_leads"] = {"export": invalid}
+        with pytest.raises(ValueError):
+            BDConductor(tmp_path / "invalid-export.sqlite", config=modified)
+
+
 @pytest.mark.parametrize(
     "window",
     [

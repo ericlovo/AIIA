@@ -118,6 +118,41 @@ A client bot additionally needs:
 
 The Managed Leads detail response exposes contact `hold`, `optedOut`, and `verified`. It does **not** expose a requested-contact-date restriction. The human workspace has a separate `dueDate` workflow field, but Studio must not reinterpret it as that missing contract. Client research currently verifies account-list availability without guessing identity joins between discovered organizations and CRM accounts. Raw CRM data never enters Qwen or Jev public-evidence payloads. No configured read, high fit score, or completed packet lifts the contact hold: outreach remains unavailable pending verified identity, restrictions, requested dates, and human action.
 
+## Export to Managed Leads (shadow only, off by default)
+
+Studio does not write to Managed Leads unless every gate below is on. Unset,
+behavior is identical to today: packets stay on the Mini after a human decides
+`research_next` on the Desk.
+
+Gates, all required:
+
+1. Service env `AIIA_MANAGED_LEADS_EXPORT_ENABLED=1`. Any other value (including
+   unset, `true`, or `TRUE`) leaves export off. This is **not** added to
+   `AIRGAP_ALLOWED_EGRESS`. Keep `AIIA_AIRGAP=1`.
+2. Conductor kill switch off.
+3. Per-bot roster `managed_leads.export` exactly
+   `{"enabled": true, "credential_file": "/absolute/path"}`. `enabled` defaults
+   to remaining off unless this object is present and true. Live mode and a
+   non-synthetic `tenant_id` are required when enabled.
+4. Credential file: `0600` in a `0700` directory, outside git, shape
+   `{baseUrl, workspaceId, runnerId, token}` with `baseUrl` pinned to
+   `https://managed-leads.vercel.app` and `runnerId` starting with
+   `aiia-studio-`. Provision the token through the existing private credential
+   workflow. The file is never read unless the env flag is set.
+
+Export runs once per worker tick **after** the kill-switch check, at most five
+packets. Only packets a human moved to `research_next` are submitted. The
+envelope is shadow-only: `identityStatus: unknown`, `decision: pending`,
+`contacts: []`, `routingTrail.mode: live`. Emails and phones in the Studio
+packet stay on the Mini. Failures record `packet_export_failed` and retry on a
+later tick; a changed assignment/ICP returns 409 and the next tick refetches.
+Desk and Record show `Sent to Managed Leads (shadow) · receipt …` after a
+receipt, or `export failed — will retry`.
+
+Do not set the env flag, roster `enabled`, or credential file in this
+repository. Activation is operator-owned and pairs with the Managed Leads
+`AGENT_STUDIO_TENANT_IDS` allowlist (separate draft).
+
 ## Showing an operator-managed schedule in Studio
 
 The snapshot can describe an operator-managed start/stop window using optional

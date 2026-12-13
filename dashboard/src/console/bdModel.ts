@@ -28,6 +28,7 @@ export interface BDPacket {
   id: string; index: number; contact_policy?: string; disposition?: string; source_quote?: string; job_id: string; bot_id: string; tenant_id: string; segment: string; created_at: string
   mode: string; review_status: string; organization: string; source_url: string
   emails: string[]; phones: string[]; signals: string[]; insights: string[]; summary: string
+  export_status?: string | null; export_receipt_id?: string | null
 }
 export interface ModelActivity {
   status: string; active_jobs: string[]; mode?: string
@@ -73,6 +74,18 @@ export function ageLabel(at: string | null, now: number): string {
   if (seconds < 60) return `${seconds}s`
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`
   return `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m`
+}
+export function shadowExportLabel(packet: Pick<BDPacket, 'export_status' | 'export_receipt_id'>): string | null {
+  if (packet.export_status === 'exported') {
+    const id = (packet.export_receipt_id || '').replaceAll('-', '').slice(0, 8)
+    return id
+      ? `Sent to Managed Leads (shadow) · receipt ${id}…`
+      : 'Sent to Managed Leads (shadow)'
+  }
+  if (packet.export_status === 'export_failed' || packet.export_status === 'egress_denied') {
+    return 'export failed — will retry'
+  }
+  return null
 }
 export function publicSource(url: string): string | null {
   try {

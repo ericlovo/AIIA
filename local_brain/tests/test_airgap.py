@@ -58,6 +58,7 @@ def test_airgap_status_shape(monkeypatch):
         "AIIA_TYPESAFE_ENABLED",
         "AIIA_NEWS_ENABLED",
         "AIIA_SIGNALS_ENABLED",
+        "AIIA_MANAGED_LEADS_EXPORT_ENABLED",
     ):
         monkeypatch.delenv(flag, raising=False)
     on = airgap_status(SimpleNamespace(airgap_enabled=True))

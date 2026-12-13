@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUpRight, Check, RefreshCw } from 'lucide-react'
 import { studioFetch, studioJSON } from '../lib/connection'
-import { packetOutcome, publicSource, type BDPacket } from './bdModel'
+import { packetOutcome, publicSource, shadowExportLabel, type BDPacket } from './bdModel'
 import { isReceiptId, type BDReceipt } from './bdRecordModel'
 import { formatRoute } from './studioRoute'
 import './Desk.css'
@@ -78,6 +78,7 @@ function Packet({ packet, busy, disabled, onDecide }: {
         <div><dt>Bot</dt><dd>{packet.bot_id}</dd></div>
         <div><dt>Run</dt><dd className="desk-run-id">{packet.job_id}</dd></div>
         <div><dt>Recorded</dt><dd>{Number.isFinite(time) ? <time dateTime={packet.created_at}>{new Date(time).toLocaleString()}</time> : 'Time unavailable'}</dd></div>
+        {shadowExportLabel(packet) && <div><dt>Managed Leads</dt><dd>{shadowExportLabel(packet)}</dd></div>}
       </dl>
       <details><summary>Research findings</summary>
         <h4>Extracted signals</h4>

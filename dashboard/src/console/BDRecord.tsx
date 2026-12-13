@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { studioFetch, studioJSON } from '../lib/connection'
-import { publicSource } from './bdModel'
+import { publicSource, shadowExportLabel } from './bdModel'
 import { bdDecisionLabel, type BDReceipt, type BDReceiptDetail, type ReceiptId } from './bdRecordModel'
 import { formatRoute } from './studioRoute'
 import './BDRecord.css'
@@ -64,6 +64,7 @@ function ReceiptDetail({ id, showRun }: { id: ReceiptId; showRun: boolean }) {
       {showRun ? <p className="receipt-intro">{data.receipt.organization} · {data.receipt.tenant_id} · {data.receipt.mode === 'replay' ? 'Synthetic replay' : data.receipt.mode}</p> : <header className="receipt-card"><small>BD Research · Receipt {data.receipt.id}</small>
         <h2>{data.receipt.organization}</h2><p><strong>{bdDecisionLabel(data.receipt.status)}</strong> · <RecordedAt value={data.receipt.created_at} /></p>
         <p>{data.receipt.tenant_id} · {data.receipt.mode === 'replay' ? 'Synthetic replay' : data.receipt.mode}</p>
+        {shadowExportLabel(data.packet) && <p>{shadowExportLabel(data.packet)}</p>}
         <a className="receipt-back" href={formatRoute({ view: 'record', receiptId: id, showRun: true })}>Inspect run {data.receipt.job_id}</a>
       </header>}
       <section className="receipt-evidence" aria-label="Run evidence"><h2>Run evidence</h2>
