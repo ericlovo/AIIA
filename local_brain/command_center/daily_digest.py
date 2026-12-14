@@ -36,7 +36,7 @@ from local_brain.command_center.deployment_verification import verified_receipt
 MAX_BODY = 2_800
 SLACK_BODY_MAX = 3_000
 LEAD_LIMIT = 3
-LEAD_BUDGET = 1_399
+LEAD_BUDGET = 1_795
 VERDICT_CHARS = 80
 NOTE_CHARS = 90
 DIGEST_LINE_MAX = 200
@@ -2464,7 +2464,17 @@ def _lead_text(value: str, limit: int) -> str:
     text = re.sub(r"[*_~\x60|<>\x00-\x1f\u202a-\u202e\u2066-\u2069]", " ", text)
     # Truncate before escaping, with enough room for each Slack entity.
     text = " ".join(text.split())
-    return escape(_short_title(text, max(1, limit - 4 * text[:limit].count("&"))))
+    limit = max(1, limit - 4 * text[:limit].count("&"))
+    if len(text) > limit:
+        clipped = text[: limit - 1].rsplit(" ", 1)[0].rstrip(".,/- ")
+        text = (clipped or text[: limit - 1]) + "…"
+    return escape(text)
+
+
+def _lead_summary(signal: str, limit: int) -> str:
+    # Prefer a complete thought to the beginning of the following sentence.
+    first = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9])", " ".join(signal.split()), maxsplit=1)[0]
+    return _lead_text(first if len(first) >= 32 else signal, limit)
 
 
 def _lead_source(url: str) -> str:
@@ -2499,7 +2509,8 @@ def lead_lines(boards: list[dict]) -> list[str]:
             delivery = item.get("deliveryId") or ""
             record = item.get("accountId") or item.get("candidateId")
             source = _lead_source(item.get("source") or "")
-            org = _lead_text(item.get("name") or "", 48)
+            name = item.get("name") or ""
+            org = _lead_text(name.split(" / ", 1)[0] if len(name) > 64 else name, 64)
             if not source or not org or not record:
                 continue
             key = json.dumps([tenant, delivery, record], separators=(",", ":"))
@@ -2512,7 +2523,7 @@ def lead_lines(boards: list[dict]) -> list[str]:
             start = f"• *{client}* · {org} — "
             end = f" · {day or 'Undated'} · <{source}|Source> · <{link}|Review>"
             room = (LEAD_BUDGET - 2) // LEAD_LIMIT - len(start) - len(end)
-            signal = _lead_text(item.get("signal") or "", min(120, max(36, room)))
+            signal = _lead_summary(item.get("signal") or "", min(166, max(36, room)))
             if signal:
                 candidates.append((day, tenant, key, start + signal + end))
 

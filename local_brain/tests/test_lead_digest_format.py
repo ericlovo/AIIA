@@ -131,3 +131,15 @@ def test_long_rows_and_overflow_keep_complete_links_and_headers():
     assert len(body) <= 3000 and "x" * 50 not in body
     assert body.count("|Review>") == 3 and "*Blocked*" in body
     assert "28 more items" in body
+
+
+def test_long_review_link_keeps_the_buying_signal_and_avoids_a_partial_following_sentence():
+    first = "The agency is replacing its records system across three regional field offices."
+    row = item(
+        "r" * 130,
+        name="Example Agency / " + "Regional assignment team " * 3,
+        signal=first + " Eligibility terms are in the attachment.",
+    )
+    lines = digest.lead_lines([board("a" * 21, row)])
+    assert len(lines) == 1 and "Example Agency — " + first in lines[0]
+    assert "Eligibility" not in lines[0] and "…" not in lines[0]
