@@ -255,6 +255,15 @@ to { opacity:1; transform:translateY(0)}
   .bd-page .bd-status-banner { gap: 2px; }
   .bd-page .bd-section-heading label { max-width: 100%; }
 }
+@media(max-width:480px) {
+  .bd-flow-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; }
+  .bd-flow-counts > div { padding: 10px 8px 6px; border-left: 0; border-top: 1px solid var(--glass-border); }
+  .bd-flow-counts > div:nth-child(-n+2) { border-top: 0; }
+  .bd-view-controls { align-items: stretch; flex-direction: column; }
+  .bd-view-controls label, .bd-view-controls select { width: 100%; margin-left: 0; }
+  .bd-page :is(input, select, textarea) { font-size: 16px; }
+  .bd-page .bd-wrap { padding-inline: 12px; }
+}
 
 .bd-lane-outcomes { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; margin:18px 0 12px; text-align:center; }
 .bd-lane-outcomes dt { color:var(--glass-muted); font-size:11px; }

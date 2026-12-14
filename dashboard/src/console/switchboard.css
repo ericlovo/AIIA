@@ -66,6 +66,7 @@
 .sb-segments button[aria-selected=true] { color:#8be2e6; border-bottom-color:#56c6ce; }
 .sb-search { display:flex; gap:6px; align-items:center; color:#9ca8b0; }
 .sb-search input { width:185px; max-width:100%; padding:7px; background:transparent; border-bottom:1px solid #364149; outline:none; color:#f1f3f4; font-size:12px; }
+@media (max-width: 767px) { .sb-search input, .sb-runs select { font-size: 16px; min-height: 44px; } }
 .sb-lane, .sb-lane-head { display:grid; width:100%; grid-template-columns:minmax(180px,1fr) 170px 135px; align-items:center; gap:18px; padding:13px 30px; text-align:left; }
 .sb-lane { border-top:1px solid #1e252a; min-height:68px; }
 .sb-lane-head { font-size:10px; color:#939fa7; }

@@ -32,7 +32,7 @@ export function Pulse() {
   const hoveredTask = tasks.find(t => t.task_id === hovered)
 
   return (
-    <footer className="h-14 shrink-0 border-t border-neutral-900 bg-neutral-950 flex items-center px-3 sm:px-6 gap-4 relative">
+    <footer className="studio-pulse h-14 shrink-0 border-t border-neutral-900 bg-neutral-950 flex items-center px-3 sm:px-6 gap-4 relative">
       <div className="flex items-center gap-3 text-xs shrink-0">
         <span className="text-[10px] tracking-[0.25em] text-neutral-500 font-semibold">PULSE</span>
         <div className="flex items-center gap-2">
