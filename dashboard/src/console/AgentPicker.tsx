@@ -22,7 +22,7 @@ export function AgentPicker({
 }) {
   const groups = pickerGroups(agents, excludeIds)
   return (
-    <select id={id} aria-label={ariaLabel} className={className} value={value} onChange={event => onChange(event.target.value)}>
+    <select id={id} aria-label={ariaLabel} className={`min-h-12 max-w-full ${className ?? ''}`} value={value} onChange={event => onChange(event.target.value)}>
       <option value="">{placeholder}</option>
       {groups.map(group => (
         <optgroup key={group.id || 'unsorted'} label={group.label}>
