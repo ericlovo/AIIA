@@ -1,5 +1,4 @@
 import { ConnectionRecovery } from './ConnectionRecovery'
-import { TopBar } from './TopBar'
 import { Pulse } from './Pulse'
 import { PanelBoundary } from './ErrorBoundary'
 import { AgentStudio } from './AgentStudio'
@@ -11,12 +10,8 @@ export function Console() {
   const [statusOpen, setStatusOpen] = useState(false)
   return (
     <div className="studio-glass flex h-dvh flex-col overflow-hidden text-neutral-200">
-      <PanelBoundary name="top bar">
-        <TopBar />
-      </PanelBoundary>
-
       <ConnectionRecovery />
-      <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div className="studio-frame min-h-0 min-w-0 flex-1 overflow-hidden">
         <div className="h-full min-h-0 overflow-hidden">
           <PanelBoundary name="agent studio"><AgentStudio /></PanelBoundary>
         </div>

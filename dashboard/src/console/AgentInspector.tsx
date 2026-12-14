@@ -26,6 +26,7 @@ import {
   type PatchLedger,
 } from './agentConfig'
 import { ChannelChip } from './ChannelChip'
+import { AgentOutput } from './Bots'
 import { hasSlackGap, valueSummary } from './agentValue'
 
 interface AgentInspectorProps {
@@ -37,7 +38,7 @@ interface AgentInspectorProps {
 
 type AgentsData = { agents: Agent[] }
 
-const CONTROL = 'w-full min-w-0 border border-white/15 bg-[#0b0e12] px-2 py-1.5 text-[11px] text-white/85 focus:border-cyan-300 focus:outline-none aria-[invalid=true]:border-red-400'
+const CONTROL = 'w-full min-h-12 min-w-0 border border-white/15 bg-slate-950/60 px-3 py-2 text-base text-white/85 focus:border-cyan-300 focus:outline-none aria-[invalid=true]:border-red-400'
 
 export function AgentInspector({ agent, onClose, onManageAgent, onAssignAgent }: AgentInspectorProps) {
   const queryClient = useQueryClient()
@@ -98,128 +99,128 @@ export function AgentInspector({ agent, onClose, onManageAgent, onAssignAgent }:
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['agents'] })
       void queryClient.invalidateQueries({ queryKey: ['studio-activity'] })
+      void queryClient.invalidateQueries({ queryKey: ['bot-history', agent.id] })
     },
   })
   // Read from the mutation cache, not component state, so closing and reopening the
   // inspector during a long run keeps the control disabled and still shows the outcome.
   const latestRun = useMutationState({ filters: { mutationKey: runKey }, select: mutation => mutation.state }).at(-1)
-  const running = run.isPending || latestRun?.status === 'pending'
+  const running = agent.status === 'running' || run.isPending || latestRun?.status === 'pending'
   const runData = latestRun?.data as Awaited<ReturnType<typeof api.runAgent>> | undefined
   const runNotice = latestRun?.status === 'success'
-    ? { tone: 'ok', text: runSuccessMessage(runData?.model, runData?.latency_ms) }
+    ? { tone: 'ok', text: runSuccessMessage(undefined, runData?.latency_ms) }
     : latestRun?.status === 'error'
       ? { tone: 'error', text: runFailureMessage(latestRun.error?.message ?? '') }
       : null
   const taskId = useId()
 
-  const lastResult = truncateText(agent.last_result)
-  const lastError = truncateText(agent.last_error)
   const choices = modelChoices(view.model, models.data)
   return (
-    <aside aria-label="Node controls" className="pointer-events-auto absolute right-4 top-4 max-h-[calc(100%-2rem)] w-[min(320px,calc(100%-2rem))] overflow-y-auto border border-white/15 bg-[#090c10] p-4 text-left shadow-2xl sm:right-6">
+    <aside aria-label="Node controls" className="agent-inspector pointer-events-auto absolute right-4 top-4 max-h-[calc(100%-2rem)] w-[min(380px,calc(100%-2rem))] overflow-y-auto border border-white/15 bg-[#090c10] p-4 text-left shadow-2xl sm:right-6">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-[9px] font-semibold tracking-[0.18em] uppercase text-cyan-300/70">agent controls</div>
-          <div className="mt-1 break-words text-sm font-medium text-white">{agent.name}</div>
-          <div className="mt-1 flex flex-wrap gap-1.5"><ChannelChip channel={view.output_channel} note={view.output_channel_note} /></div>
+          <h2 className="break-words text-lg font-medium tracking-tight text-white">{agent.name}</h2>
+          <p className="mt-1 line-clamp-3 break-words text-sm leading-relaxed text-slate-300">{agent.one_liner || agent.mission}</p>
         </div>
-        <button type="button" onClick={onClose} className="text-lg leading-none text-white/30 hover:text-white" aria-label="Close node controls">×</button>
+        <button type="button" onClick={onClose} className="size-12 shrink-0 rounded-full bg-white/10 text-2xl text-white" aria-label="Close node controls">×</button>
       </div>
-      <p className="mt-3 line-clamp-4 text-xs leading-relaxed text-white/45">{agent.one_liner || agent.mission}</p>
-      {hasSlackGap(view) && <p role="status" className="mt-2 border border-amber-300/30 bg-amber-950/30 px-2.5 py-1.5 text-[11px] text-amber-200">{view.output_channel_note}</p>}
-      <p className="mt-2 text-[11px] text-white/45">{valueSummary(agent)}</p>
-
-      <section aria-label="Agent settings" className="mt-4">
-        {agent.status === 'running' && <p role="status" className="mb-3 border border-amber-300/30 bg-amber-950/30 px-2.5 py-1.5 text-[11px] text-amber-200">Running now. Changes apply to the next run.</p>}
-        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 text-[11px]">
-          <Field label="Model" failure={failure?.field === 'model' ? failure.text : ''}>
-            {id => (
-              <select id={id} value={view.model ?? ''} onChange={event => change({ model: event.target.value })} className={CONTROL}>
-                {choices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
-              </select>
-            )}
-          </Field>
-          {models.isError && <p className="col-span-2 -mt-1 text-[10px] text-amber-200/80">Model list unavailable: {readableError(models.error.message)}</p>}
-          <Field label="Temperature" failure={failure?.field === 'temperature' ? failure.text : ''}>
-            {id => <NumberInput id={id} label="Temperature" value={view.temperature} step={0.05} limits={NUMBER_LIMITS.temperature} onCommit={value => change({ temperature: value })} />}
-          </Field>
-          <Field label="Max tokens" failure={failure?.field === 'max_tokens' ? failure.text : ''}>
-            {id => <NumberInput id={id} label="Max tokens" value={view.max_tokens} step={50} limits={NUMBER_LIMITS.max_tokens} onCommit={value => change({ max_tokens: value })} />}
-          </Field>
-          <Field label="One-liner" failure={failure?.field === 'one_liner' ? failure.text : ''}>
-            {id => <TextInput id={id} value={view.one_liner_derived ? '' : view.one_liner ?? ''} maxLength={ONE_LINER_MAX} placeholder="One sentence job" onCommit={value => change({ one_liner: value })} />}
-          </Field>
-          <Field label="Output channel" failure={failure?.field === 'output_channel' ? failure.text : ''}>
-            {id => (
-              <select id={id} value={view.output_channel ?? 'studio_inbox'} onChange={event => change({ output_channel: event.target.value as Agent['output_channel'] })} className={CONTROL}>
-                {OUTPUT_CHANNELS.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
-              </select>
-            )}
-          </Field>
-          <Field label="Suite" failure={failure?.field === 'suite' ? failure.text : ''}>
-            {id => <TextInput id={id} value={view.suite ?? ''} maxLength={SUITE_MAX_LENGTH} placeholder="None" onCommit={value => change({ suite: value })} />}
-          </Field>
-          <Field label="Loop" failure={failure?.field === 'loop_enabled' ? failure.text : ''}>
-            {id => (
-              <div className="flex items-center gap-2 text-white/75">
-                <input id={id} type="checkbox" checked={Boolean(view.loop_enabled)} aria-describedby={`${id}-summary`} onChange={event => change({ loop_enabled: event.target.checked })} className="accent-cyan-300" />
-                <span id={`${id}-summary`}>{loopSummary(view)}</span>
-              </div>
-            )}
-          </Field>
-          <Field label="Loop interval (min)" failure={failure?.field === 'loop_interval_minutes' ? failure.text : ''}>
-            {id => <NumberInput id={id} label="Loop interval" value={view.loop_interval_minutes} step={15} limits={NUMBER_LIMITS.loop_interval_minutes} onCommit={value => change({ loop_interval_minutes: value })} />}
-          </Field>
-          <Field label="Loop runs per day" failure={failure?.field === 'loop_max_runs_per_day' ? failure.text : ''}>
-            {id => <NumberInput id={id} label="Loop daily maximum" value={view.loop_max_runs_per_day} step={1} limits={NUMBER_LIMITS.loop_max_runs_per_day} onCommit={value => change({ loop_max_runs_per_day: value })} />}
-          </Field>
-        </div>
-      </section>
-
+      {hasSlackGap(view) && <p role="status" className="mt-2 text-sm text-amber-200">{view.output_channel_note}</p>}
+      {agent.retired && <p role="status" className="mt-2 text-sm text-amber-200">This agent is retired.</p>}
       <form
         aria-label="Run agent"
         className="mt-4 border-t border-white/10 pt-3"
         onSubmit={event => {
           event.preventDefault()
-          if (running || !task.trim()) return
+          if (running || agent.retired || !task.trim()) return
           run.mutate(task.trim())
         }}
       >
-        <label htmlFor={taskId} className="text-[9px] font-semibold tracking-[0.16em] uppercase text-white/35">Task for this run</label>
+        <label htmlFor={taskId} className="text-sm font-medium text-slate-200">Task for this run</label>
         <textarea
           id={taskId}
           rows={2}
           value={task}
           maxLength={RUN_TASK_MAX_LENGTH}
-          disabled={running}
+          disabled={running || agent.retired}
           placeholder="What should this agent do now?"
           onChange={event => setTask(event.target.value)}
           className={`${CONTROL} mt-1 resize-y disabled:opacity-50`}
         />
-        {runNotice && <p role={runNotice.tone === 'error' ? 'alert' : 'status'} className={`mt-2 text-[11px] ${runNotice.tone === 'error' ? 'text-red-300' : 'text-emerald-300'}`}>{runNotice.text}</p>}
-        <button type="submit" disabled={running || !task.trim()} className="mt-2 bg-amber-300 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-neutral-950 disabled:cursor-not-allowed disabled:opacity-50">{running ? 'Mini working' : 'Run now'}</button>
+        {runNotice && <p role={runNotice.tone === 'error' ? 'alert' : 'status'} className={`mt-2 text-sm ${runNotice.tone === 'error' ? 'text-red-300' : 'text-emerald-300'}`}>{runNotice.text}</p>}
+        <button type="submit" disabled={running || agent.retired || !task.trim()} className="mt-2 min-h-12 w-full rounded-xl bg-cyan-200 px-3 py-2 text-base font-semibold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50">{running ? 'Mini working' : 'Run now'}</button>
       </form>
 
-      <dl aria-label="Agent configuration" className="mt-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[11px]">
-        <ConfigRow label="Tools">{listSummary(agent.tools)}</ConfigRow>
-        <ConfigRow label="Skills">{listSummary(agent.skills)}</ConfigRow>
-        <ConfigRow label="Repo">{agent.repo_id || 'None'}</ConfigRow>
-        <ConfigRow label="Persona">{truncateText(agent.persona, 160) || 'None'}</ConfigRow>
-      </dl>
-
-      <div className="mt-4 text-[9px] font-semibold tracking-[0.16em] uppercase text-white/35">Last result</div>
-      <p title={agent.last_result || undefined} className="mt-1 break-words text-xs leading-relaxed text-white/60">{lastResult || 'No result yet'}</p>
-      {lastError && (
-        <>
-          <div className="mt-3 text-[9px] font-semibold tracking-[0.16em] uppercase text-red-300/70">Last error</div>
-          <p title={agent.last_error} className="mt-1 break-words text-xs leading-relaxed text-red-300">{lastError}</p>
-        </>
-      )}
-
-      <div className="mt-4 flex flex-wrap gap-2">
-        <button type="button" onClick={() => onAssignAgent(agent.id)} className="bg-cyan-300 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-neutral-950">Assign work</button>
-        <button type="button" onClick={() => onManageAgent(agent.id)} className="border border-white/15 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/70 hover:border-white/40">Edit agent</button>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {!agent.retired && <button type="button" onClick={() => onAssignAgent(agent.id)} className="min-h-12 flex-1 rounded-xl bg-white/10 px-3 text-sm font-medium text-white">Assign work</button>}
+        <button type="button" onClick={() => onManageAgent(agent.id)} className="min-h-12 flex-1 rounded-xl bg-white/10 px-3 text-sm font-medium text-white">Edit agent</button>
       </div>
+      <div className="mt-4 text-sm leading-relaxed text-slate-200">
+        <h3 className="mb-1 font-medium text-white">Last result</h3>
+        <AgentOutput text={agent.last_result || 'No result yet'} preview />
+        {agent.last_error && <div className="mt-3 text-red-200">
+          <h3 className="font-medium">Last error</h3>
+          <AgentOutput text={agent.last_error} preview error />
+        </div>}
+      </div>
+      <details className="mt-4 border-t border-white/15">
+        <summary className="min-h-12 cursor-pointer py-3 text-base font-medium text-cyan-100">Advanced settings</summary>
+        <div className="mt-2 flex flex-wrap gap-1.5"><ChannelChip channel={view.output_channel} note={view.output_channel_note} /></div>
+        <p className="mt-2 text-sm text-slate-300">{valueSummary(agent)}</p>
+        <section aria-label="Agent settings" className="mt-4">
+          {agent.status === 'running' && <p role="status" className="mb-3 border border-amber-300/30 bg-amber-950/30 px-2.5 py-1.5 text-sm text-amber-200">Running now. Changes apply to the next run.</p>}
+          <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 text-sm">
+            <Field label="Model" failure={failure?.field === 'model' ? failure.text : ''}>
+              {id => (
+                <select id={id} value={view.model ?? ''} onChange={event => change({ model: event.target.value })} className={CONTROL}>
+                  {choices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+                </select>
+              )}
+            </Field>
+            {models.isError && <p className="col-span-2 -mt-1 text-sm text-amber-200/80">Model list unavailable: {readableError(models.error.message)}</p>}
+            <Field label="Temperature" failure={failure?.field === 'temperature' ? failure.text : ''}>
+              {id => <NumberInput id={id} label="Temperature" value={view.temperature} step={0.05} limits={NUMBER_LIMITS.temperature} onCommit={value => change({ temperature: value })} />}
+            </Field>
+            <Field label="Max tokens" failure={failure?.field === 'max_tokens' ? failure.text : ''}>
+              {id => <NumberInput id={id} label="Max tokens" value={view.max_tokens} step={50} limits={NUMBER_LIMITS.max_tokens} onCommit={value => change({ max_tokens: value })} />}
+            </Field>
+            <Field label="One-liner" failure={failure?.field === 'one_liner' ? failure.text : ''}>
+              {id => <TextInput id={id} value={view.one_liner_derived ? '' : view.one_liner ?? ''} maxLength={ONE_LINER_MAX} placeholder="One sentence job" onCommit={value => change({ one_liner: value })} />}
+            </Field>
+            <Field label="Output channel" failure={failure?.field === 'output_channel' ? failure.text : ''}>
+              {id => (
+                <select id={id} value={view.output_channel ?? 'studio_inbox'} onChange={event => change({ output_channel: event.target.value as Agent['output_channel'] })} className={CONTROL}>
+                  {OUTPUT_CHANNELS.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+                </select>
+              )}
+            </Field>
+            <Field label="Suite" failure={failure?.field === 'suite' ? failure.text : ''}>
+              {id => <TextInput id={id} value={view.suite ?? ''} maxLength={SUITE_MAX_LENGTH} placeholder="None" onCommit={value => change({ suite: value })} />}
+            </Field>
+            <Field label="Loop" failure={failure?.field === 'loop_enabled' ? failure.text : ''}>
+              {id => (
+                <div className="flex min-h-12 items-center gap-2 text-white/75">
+                  <input id={id} type="checkbox" checked={Boolean(view.loop_enabled)} aria-describedby={`${id}-summary`} onChange={event => change({ loop_enabled: event.target.checked })} className="size-6 shrink-0 accent-cyan-300" />
+                  <span id={`${id}-summary`}>{loopSummary(view)}</span>
+                </div>
+              )}
+            </Field>
+            <Field label="Loop interval (min)" failure={failure?.field === 'loop_interval_minutes' ? failure.text : ''}>
+              {id => <NumberInput id={id} label="Loop interval" value={view.loop_interval_minutes} step={15} limits={NUMBER_LIMITS.loop_interval_minutes} onCommit={value => change({ loop_interval_minutes: value })} />}
+            </Field>
+            <Field label="Loop runs per day" failure={failure?.field === 'loop_max_runs_per_day' ? failure.text : ''}>
+              {id => <NumberInput id={id} label="Loop daily maximum" value={view.loop_max_runs_per_day} step={1} limits={NUMBER_LIMITS.loop_max_runs_per_day} onCommit={value => change({ loop_max_runs_per_day: value })} />}
+            </Field>
+          </div>
+        </section>
+
+        <dl aria-label="Agent configuration" className="mt-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
+          <ConfigRow label="Tools">{listSummary(agent.tools)}</ConfigRow>
+          <ConfigRow label="Skills">{listSummary(agent.skills)}</ConfigRow>
+          <ConfigRow label="Repo">{agent.repo_id || 'None'}</ConfigRow>
+          <ConfigRow label="Persona">{truncateText(agent.persona, 160) || 'None'}</ConfigRow>
+        </dl>
+
+      </details>
     </aside>
   )
 }
@@ -227,7 +228,7 @@ export function AgentInspector({ agent, onClose, onManageAgent, onAssignAgent }:
 function ConfigRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <>
-      <dt className="text-white/35">{label}</dt>
+      <dt className="text-slate-300">{label}</dt>
       <dd className="min-w-0 break-words text-white/75">{children}</dd>
     </>
   )
@@ -237,10 +238,10 @@ function Field({ label, failure, children }: { label: string; failure: string; c
   const id = useId()
   return (
     <>
-      <label htmlFor={id} className="text-white/35">{label}</label>
+      <label htmlFor={id} className="text-slate-300">{label}</label>
       <div className="min-w-0">
         {children(id)}
-        {failure && <p role="alert" className="mt-1 border border-red-900/60 bg-red-950/40 px-2 py-1 text-[10px] leading-snug text-red-300">{failure}</p>}
+        {failure && <p role="alert" className="mt-1 border border-red-900/60 bg-red-950/40 px-2 py-1 text-sm leading-snug text-red-300">{failure}</p>}
       </div>
     </>
   )
@@ -293,7 +294,7 @@ function NumberInput({ id, label, value, step, limits, onCommit }: NumberInputPr
         }}
         className={CONTROL}
       />
-      {error && <p id={errorId} className="mt-1 text-[10px] text-red-300">{error}</p>}
+      {error && <p id={errorId} className="mt-1 text-sm text-red-300">{error}</p>}
     </>
   )
 }
