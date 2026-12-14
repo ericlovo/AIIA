@@ -3,7 +3,7 @@
 .hero-glass { grid-column: 1/-1; padding: clamp(24px,4vw,60px); min-height: 205px; display:flex; flex-direction: column; justify-content:center; align-items:flex-start; border-radius: 28px; border: 1px solid var(--glass-border); background: linear-gradient(90deg,#101e35df 0%,#10203977 42%,transparent 70%), url('./studio-glass.webp') center 49% / cover; box-shadow: inset 0 1px 1px #ffffff3d, 0 12px 35px #070e232e; }
 .hero-glass .date { color: #bdd6e9; font-size: 14px; margin-bottom: 6px; }
 .hero-glass h1 { font-size: clamp(36px,4.3vw,72px); letter-spacing:-.055em; font-weight: 580; line-height:1.12; color:white; }
-.morning-note .btn { display:inline-flex; align-items:center; gap:8px; min-height:42px; padding:8px 16px; border-radius:22px; border:1px solid #c4e6ff48; background:linear-gradient(140deg,#b9e6ff29,#6573ac32); color:#eeffff; cursor:pointer; }
+.morning-note .btn { display:inline-flex; align-items:center; gap:8px; min-height:44px; padding:8px 16px; border-radius:22px; border:1px solid #c4e6ff48; background:linear-gradient(140deg,#b9e6ff29,#6573ac32); color:#eeffff; cursor:pointer; }
 .morning-note .wrap > section { min-width:0; }
 .morning-note h2 { font-size:22px; font-weight:590; letter-spacing:-.035em; margin:0 0 14px; display:flex; align-items:center; gap:10px; }
 .morning-note .count { font-size:13px; padding: 2px 9px; border-radius:30px; background:#95daea29; color:#b9f2fc; }
@@ -34,7 +34,11 @@
 }
 @media(max-width:520px) {
   .morning-note .lines { grid-template-columns:1fr; }
-  .hero-glass { background-image:linear-gradient(90deg,#071425ed,#14203970),url('./studio-glass.webp'); }
+  .hero-glass { min-height: 148px; padding: 20px 18px; background-image: linear-gradient(90deg,#071425ed,#142039); }
+  .hero-glass h1 { font-size: 32px; }
+  .ask-form { flex-direction: column; }
+  .ask-input, .morning-note select { font-size: 16px; min-height: 44px; }
+  .repo-link, .morning-note .linkish { min-height: 44px; }
 }
 .tile-decisions > summary { cursor:pointer; min-height:36px; padding-top:6px; font-size:14px; color:#c3eeff; }
 .project-tile:has(.tile-decisions[open]) { grid-column:1/-1; }

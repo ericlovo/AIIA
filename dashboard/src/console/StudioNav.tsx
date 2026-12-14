@@ -1,19 +1,26 @@
 import { useEffect, useRef, type MouseEvent } from 'react'
-import { ChevronDown, LayoutGrid } from 'lucide-react'
+import { Bot, Briefcase, ChevronDown, FlaskConical, Home, LayoutGrid } from 'lucide-react'
 import { PanelBoundary } from './ErrorBoundary'
 import { TopBar } from './TopBar'
-import { formatRoute, VIEWS, type StudioView } from './studioRoute'
+import { formatRoute, PRIMARY_VIEWS, VIEWS, type StudioView } from './studioRoute'
 import { navigate } from './useStudioRoute'
 
-const primary: StudioView[] = ['home', 'assignments', 'bd', 'bots']
-const advanced = VIEWS.filter(item => !primary.includes(item.id))
+const TAB_ICON = {
+  home: Home,
+  assignments: Briefcase,
+  bd: FlaskConical,
+  bots: Bot,
+} as const
 
 /**
  * Each page is a link with its own address. Both disclosures live in the
  * toolbar so they can share keyboard and outside-click dismissal.
+ * Phone widths pin the primary links to the bottom; a native companion should
+ * mirror PRIMARY_VIEWS.
  */
 export function StudioNav({ view }: { view: StudioView }) {
   const toolbar = useRef<HTMLElement>(null)
+  const advanced = VIEWS.filter(item => !(PRIMARY_VIEWS as readonly StudioView[]).includes(item.id))
   const activeAdvanced = advanced.find(item => item.id === view)
 
   useEffect(() => {
@@ -56,24 +63,30 @@ export function StudioNav({ view }: { view: StudioView }) {
       }
     }}>
       <PanelBoundary name="top bar"><TopBar /></PanelBoundary>
-      <nav aria-label="Studio" className="flex min-w-0 flex-1 items-center gap-1">
-        <div className="studio-links grid min-w-0 flex-1 gap-1 sm:flex">
-          {primary.map(id => (
-            <a key={id} href={formatRoute({ view: id })} aria-current={view === id ? 'page' : undefined}
-              onClick={event => open(event, id)}
-              className="flex min-h-11 items-center justify-center text-xs sm:px-4 sm:text-sm">
-              {VIEWS.find(item => item.id === id)?.label}
-            </a>
-          ))}
+      <nav aria-label="Studio" className="studio-tabs flex min-w-0 flex-1 items-center gap-1">
+        <div className="studio-links studio-tabs-primary grid min-w-0 flex-1 gap-1 sm:flex">
+          {PRIMARY_VIEWS.map(id => {
+            const Icon = TAB_ICON[id]
+            const label = VIEWS.find(item => item.id === id)?.label ?? id
+            return (
+              <a key={id} href={formatRoute({ view: id })} aria-current={view === id ? 'page' : undefined}
+                onClick={event => open(event, id)}
+                className={`studio-tab flex min-h-11 min-w-0 items-center justify-center text-xs sm:px-4 sm:text-sm${view === id ? ' is-current' : ''}`}>
+                <Icon className="studio-tab-icon" size={18} aria-hidden="true" />
+                <span>{label}</span>
+              </a>
+            )
+          })}
         </div>
-        <details className="shrink-0">
+        <details className="studio-more relative shrink-0">
           <summary aria-label="Studio tools" title={activeAdvanced?.label || 'Studio tools'}
-            className="flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center gap-2 text-sm sm:px-3 [&::-webkit-details-marker]:hidden">
+            className={`studio-tab flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center gap-2 text-sm sm:px-3 [&::-webkit-details-marker]:hidden${activeAdvanced ? ' is-current' : ''}`}>
             <LayoutGrid size={18} aria-hidden="true" />
-            <span className="hidden sm:inline">{activeAdvanced?.label || 'More'}</span>
-            <ChevronDown size={14} className="hidden sm:block" aria-hidden="true" />
+            <span className="studio-more-wide">{activeAdvanced?.label || 'More'}</span>
+            <span className="studio-more-compact">More</span>
+            <ChevronDown size={14} className="studio-more-chevron" aria-hidden="true" />
           </summary>
-          <div className="absolute right-0 top-full mt-1 p-2">
+          <div className="studio-more-panel absolute right-0 top-full mt-1 p-2">
             {advanced.map(item => (
               <a key={item.id} href={formatRoute({ view: item.id })} onClick={event => open(event, item.id)}
                 aria-current={view === item.id ? 'page' : undefined} className="flex min-h-11 items-center px-3 text-sm">

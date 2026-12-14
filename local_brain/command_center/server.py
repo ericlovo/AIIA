@@ -30,7 +30,7 @@ from typing import Any, Literal
 import httpx
 from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -1051,6 +1051,42 @@ class ChatMessage(BaseModel):
 
 
 # ─── Routes ──────────────────────────────────────────────────
+
+
+def _studio_pwa_file(name: str, media_type: str) -> FileResponse:
+    path = REACT_DIST / name
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="not_found")
+    return FileResponse(
+        path,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+@app.get("/manifest.webmanifest")
+async def serve_studio_manifest() -> FileResponse:
+    return _studio_pwa_file("manifest.webmanifest", "application/manifest+json")
+
+
+@app.get("/apple-touch-icon.png")
+async def serve_apple_touch_icon() -> FileResponse:
+    return _studio_pwa_file("apple-touch-icon.png", "image/png")
+
+
+@app.get("/icon-192.png")
+async def serve_icon_192() -> FileResponse:
+    return _studio_pwa_file("icon-192.png", "image/png")
+
+
+@app.get("/icon-512.png")
+async def serve_icon_512() -> FileResponse:
+    return _studio_pwa_file("icon-512.png", "image/png")
+
+
+@app.get("/favicon.svg")
+async def serve_favicon() -> FileResponse:
+    return _studio_pwa_file("favicon.svg", "image/svg+xml")
 
 
 @app.get("/", response_class=HTMLResponse)

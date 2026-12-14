@@ -143,7 +143,10 @@ try {
     assert.ok(await queueHeading.evaluate(el => el === document.activeElement))
     const navBox = await page.getByRole('navigation', { name: 'Studio', exact: true }).boundingBox()
     const headingBox = await queueHeading.boundingBox()
-    assert.ok(navBox.y >= 0 && headingBox.y >= navBox.y + navBox.height && headingBox.y < height)
+    assert.ok(navBox.y >= 0 && headingBox.y >= 0 && headingBox.y < height)
+    const stacked = headingBox.y >= navBox.y + navBox.height - 1
+    const tabsBelow = navBox.y >= headingBox.y + headingBox.height - 1
+    assert.ok(stacked || tabsBelow, 'the heading must not sit under the Studio nav')
     await page.keyboard.press('Tab')
     assert.ok(await queueHeading.evaluate(el => el.parentElement.contains(document.activeElement)))
 
