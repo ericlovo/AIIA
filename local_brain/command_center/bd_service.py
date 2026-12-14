@@ -20,7 +20,13 @@ from .bd_cadence import (
 )
 from .bd_conductor import BDConductor, LeaseLost
 from .bd_icp import SUPPRESSED_REASON, load_bot_profile
-from .bd_lanes import YIELD_KEYS, empty_yield, lane_source_status, public_offer_fit
+from .bd_lanes import (
+    YIELD_KEYS,
+    empty_yield,
+    lane_source_status,
+    public_offer_fit,
+    resolve_lane_label,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -493,8 +499,12 @@ class BDService:
                         key: bot.get(key)
                         for key in ("id", "name", "segment", "tenant_id", "enabled", "kind")
                     },
+                    "display_name": resolve_lane_label(
+                        bot_id=bot["id"], bot=bot, icp=profile.icp, name=bot.get("name")
+                    ),
                     "counts": {
                         "queued": sum(j["state"] == "queued" for j in jobs),
+                        "leased": sum(j["state"] == "leased" for j in jobs),
                         "running": sum(j["state"] in ("leased", "running") for j in jobs),
                         "completed": sum(j["state"] == "completed" for j in jobs),
                         "failed": sum(j["state"] == "failed" for j in jobs),

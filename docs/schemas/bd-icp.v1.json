@@ -67,6 +67,18 @@
     },
     "signals": { "type": "array", "items": { "type": "string" } },
     "stages_note": { "type": "string", "minLength": 1 },
+    "display_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "description": "Operator-private Studio label for this lane. Never commit a real client name; the repo falls back to Healthcare (<bot_id>)."
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "description": "Alias for display_name."
+    },
     "query_families": {
       "type": "array",
       "items": {

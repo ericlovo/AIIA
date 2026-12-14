@@ -1,7 +1,7 @@
 import { studioFetch, studioJSON } from '../lib/connection'
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { packetOutcome, outcomeLabel, researchReason, plannedWaiting, providerStatus, scheduleQueueText, ageLabel, heartbeatFresh, publicSource, statusBanner, type BDSnapshot, type Budget } from './bdModel'
+import { packetOutcome, outcomeLabel, researchReason, plannedWaiting, providerStatus, scheduleQueueText, ageLabel, heartbeatFresh, publicSource, statusBanner, laneLabel, laneOptionLabel, type BDSnapshot, type Budget } from './bdModel'
 import { BDScheduleStrip } from './BDScheduleStrip'
 import { BDResearchHistory } from './BDResearchHistory'
 import { BDActivityBoard } from './BDActivityBoard'
@@ -66,7 +66,7 @@ export function BDConductor() {
     mutationFn: ({ path, body }: { path: string; body: unknown }) => request(path, body),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['bd-snapshot'] }),
   })
-  const botName = (id: string) => data?.bots.find(bot => bot.id === id)?.name ?? id
+  const botName = (id: string) => laneLabel(data?.bots.find(bot => bot.id === id), id)
   const active = data?.jobs.filter(job => ['running', 'leased'].includes(job.state)) ?? []
   const lanePackets = data?.packets.filter(packet => lane === 'all' || packet.bot_id === lane) ?? []
   const pendingCount = lanePackets.filter(packet => packetOutcome(packet) === 'supported' && packet.review_status === 'human_review_required').length
@@ -107,7 +107,7 @@ export function BDConductor() {
           <strong>{statusBanner(data).label}</strong>
           <span>{statusBanner(data).state === 'running' ? 'Research is executing. Follow the current job and provider steps below.' : statusBanner(data).state === 'waiting' ? 'Schedule enabled. No research job is executing right now.' : statusBanner(data).state === 'paused_kill_switch' ? 'No jobs will lease until the kill switch is released.' : 'One labelled action turns the standing schedule on. Nothing runs until you do.'}</span>
         </section>
-        <div className="bd-view-controls"><span>Research flow</span><label>Show <select value={lane} onChange={event => setLane(event.target.value)}><option value="all">All segments & clients</option>{data.bots.map(bot => <option key={bot.id} value={bot.id}>{bot.name}</option>)}</select></label></div>
+        <div className="bd-view-controls"><span>Research flow</span><label>Show <select value={lane} onChange={event => setLane(event.target.value)}><option value="all">All segments & clients</option>{data.bots.map(bot => <option key={bot.id} value={bot.id}>{laneOptionLabel(bot)}</option>)}</select></label></div>
         <BDActivityBoard data={data} now={now} lane={lane} onReview={reviewPacket} />
         {data.daily_summary && <section className="bd-daily-summary" aria-label="Daily research summary">
           <div><span className="bd-machine-label">TODAY · {data.daily_summary.timezone}</span><strong>{data.daily_summary.day}</strong></div>
@@ -145,7 +145,7 @@ export function BDConductor() {
         <div className="bd-section-heading"><h2>Research lanes</h2><span className="bd-muted">Bot budgets & completed jobs</span></div>
         <section className="bd-lanes" aria-label="Research lanes">
           {data.bots.map(bot => <article className={`bd-lane ${lane === bot.id ? 'selected' : ''}`} key={bot.id}>
-            <p className="bd-eyebrow">{bot.tenant_id ? `Tenant · ${bot.tenant_id}` : 'Industry research'}</p><h3>{bot.name}</h3><p className="bd-muted">{bot.segment}</p>
+            <p className="bd-eyebrow">{bot.enabled === false ? 'Disabled lane' : bot.tenant_id ? `Tenant · ${bot.tenant_id}` : 'Industry research'}</p><h3>{laneLabel(bot)}</h3><p className="bd-muted">{bot.segment}{bot.enabled === false ? ' · paused' : ''}</p>
             <dl className="bd-lane-outcomes">{(['queued', 'running', 'completed', 'failed'] as const).map((state, index) => {
               const value = bot.counts[state]
               const peak = Math.max(1, ...Object.values(bot.counts))
@@ -169,20 +169,30 @@ export function BDConductor() {
               <div className="bd-section-heading"><h2>Research packets <span>{packets.length}</span></h2><label>Outcome <select aria-label="Research outcome" value={outcomeFilter} onChange={event => setOutcomeFilter(event.target.value)}><option value="supported">Supported candidates</option><option value="history">Rejected / inconclusive</option><option value="all">All research</option></select></label><label>Review <select aria-label="Packet review status" value={reviewFilter} onChange={event => setReviewFilter(event.target.value)}><option value="active">Active packets</option><option value="human_review_required">Waiting on a human</option><option value="research_next">Research next</option><option value="watch">Watch</option><option value="dismissed">Dismissed</option></select></label></div>
               <p className="bd-muted">{pendingCount} supported candidates waiting on a human. Local triage only; no outreach or CRM changes.</p>
               {packets.length === 0 && <p className="bd-empty">No packets in this view yet. Completed research will appear here.</p>}
-              <div className="bd-packets">{packets.map(packet => <article key={packet.id} id={`bd-packet-${packet.id}`} tabIndex={-1} className="bd-packet">
-                <div className="bd-packet-meta"><span>{packet.tenant_id} / {packet.segment}</span><span>{ageLabel(packet.created_at, now)} ago</span></div>
-                <h3>{packet.organization || 'Unnamed research result'}</h3><p className="bd-outcome-label">{outcomeLabel(packetOutcome(packet))}</p><p>{researchReason(packet.candidate_reason ?? (packetOutcome(packet) === 'supported' ? 'source_supported_candidate' : undefined))}</p>{packet.offer_fit?.offer && <p className="bd-offer-fit">Offer fit: {packet.offer_fit.offer}{packet.offer_fit.reason ? ` — ${packet.offer_fit.reason}` : ''}</p>}{packet.next_query && packetOutcome(packet) === 'inconclusive' && <p className="bd-next-query">Next query: {packet.next_query}</p>}<p>{packet.summary}</p>
-                <div className="bd-tags"><span>{packet.mode}</span><span>{packet.review_status.replaceAll('_', ' ')}</span><span>{botName(packet.bot_id)}</span></div>
-                <details open={!!expanded[packet.id]} onToggle={event => { const open = event.currentTarget.open; setExpanded(current => current[packet.id] === open ? current : { ...current, [packet.id]: open }) }}><summary>Review evidence & contacts</summary><div className="bd-evidence">
-                  {publicSource(packet.source_url) ? <a href={publicSource(packet.source_url)!} target="_blank" rel="noopener noreferrer">Open source evidence ↗</a> : <p>Source evidence unavailable</p>}
+              <div className="bd-packets">{packets.map(packet => {
+                const source = publicSource(packet.source_url)
+                return <article key={packet.id} id={`bd-packet-${packet.id}`} tabIndex={-1} className="bd-packet">
+                <div className="bd-packet-meta"><span>{botName(packet.bot_id)}</span><span>{ageLabel(packet.created_at, now)} ago · {packet.review_status.replaceAll('_', ' ')}</span></div>
+                <h3>{packet.organization || 'Unnamed research result'}</h3>
+                {packet.offer_fit?.offer && <p className="bd-offer-fit"><strong>{packet.offer_fit.offer}</strong>{packet.offer_fit.reason ? ` — ${packet.offer_fit.reason}` : ''}</p>}
+                {source ? <a className="bd-packet-source" href={source} target="_blank" rel="noopener noreferrer">Open source evidence ↗</a> : <p className="bd-muted">Source evidence unavailable</p>}
+                {packet.source_quote && <p className="bd-packet-quote">{packet.source_quote}</p>}
+                {packet.next_query && packetOutcome(packet) === 'inconclusive' && <p className="bd-next-query">Next query: {packet.next_query}</p>}
+                <div className="bd-triage" aria-label={`Triage ${packet.organization}`}>
+                  {(packet.review_status === 'dismissed' ? [['human_review_required', 'Restore']] : [['research_next', 'Research next'], ['watch', 'Watch'], ['dismissed', 'Dismiss']]).map(([status, label]) => <button key={status} disabled={action.isPending || query.isError || packet.review_status === status} onClick={() => action.mutate({ path: `packets/${encodeURIComponent(packet.job_id)}/${packet.index}/review`, body: { status } })}>{label}</button>)}
+                </div>
+                <details open={!!expanded[packet.id]} onToggle={event => { const open = event.currentTarget.open; setExpanded(current => current[packet.id] === open ? current : { ...current, [packet.id]: open }) }}><summary>Details</summary><div className="bd-evidence">
+                  <p className="bd-outcome-label">{outcomeLabel(packetOutcome(packet))}</p>
+                  <p>{researchReason(packet.candidate_reason ?? (packetOutcome(packet) === 'supported' ? 'source_supported_candidate' : undefined))}</p>
+                  {packet.summary && <p>{packet.summary}</p>}
+                  <div className="bd-tags"><span>{packet.mode}</span><span>{packet.tenant_id} / {packet.segment}</span><span>{botName(packet.bot_id)}</span></div>
+                  {source ? <a href={source} target="_blank" rel="noopener noreferrer">Open source evidence ↗</a> : <p>Source evidence unavailable</p>}
                   {packet.source_quote && <blockquote>{packet.source_quote}</blockquote>}<p className="bd-contact-hold">Contact hold: {packet.contact_policy?.replaceAll('_', ' ') || 'pending tenant restriction check'}</p>{packet.disposition && <p>Disposition: {packet.disposition.replaceAll('_', ' ')}</p>}<h4>Public contacts · unverified</h4><p>Email: {packet.emails.length ? packet.emails.join(', ') : 'Not found in source'}</p><p>Phone: {packet.phones.length ? packet.phones.join(', ') : 'Not found in source'}</p>
                   <h4>Market signals</h4>{packet.signals.length ? <ul>{packet.signals.map((signal, i) => <li key={i}>{signal}</li>)}</ul> : <p>No signals recorded</p>}
                   <h4>Unverified hypotheses</h4>{packet.insights.length ? <ul>{packet.insights.map((insight, i) => <li key={i}>{insight}</li>)}</ul> : <p>No insights recorded</p>}
                 </div></details>
-                <div className="bd-triage" aria-label={`Triage ${packet.organization}`}>
-                  {(packet.review_status === 'dismissed' ? [['human_review_required', 'Restore']] : [['research_next', 'Research next'], ['watch', 'Watch'], ['dismissed', 'Dismiss']]).map(([status, label]) => <button key={status} disabled={action.isPending || query.isError || packet.review_status === status} onClick={() => action.mutate({ path: `packets/${encodeURIComponent(packet.job_id)}/${packet.index}/review`, body: { status } })}>{label}</button>)}
-                </div>
-              </article>)}</div>
+              </article>
+              })}</div>
             </section>
           </div>
           <aside className="bd-sidebar">

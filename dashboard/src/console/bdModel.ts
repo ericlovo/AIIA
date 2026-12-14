@@ -8,8 +8,9 @@ export interface BDLaneYield {
 }
 export interface BDBot {
   id: string; name: string; segment: string; tenant_id: string; budgets: Budget
-  counts: Record<'queued' | 'running' | 'completed' | 'failed', number>
+  counts: Record<'queued' | 'running' | 'completed' | 'failed', number> & { leased?: number }
   enabled?: boolean
+  display_name?: string
   yield_today?: BDLaneYield
   sources?: { id: string; status: string; detail?: string; reason?: string }[]
 }
@@ -150,6 +151,49 @@ export function scheduleQueueText(data: BDSnapshot, now: number): string {
   if (data.schedule?.next_run_at) return `Next planned run: ${scheduleTime(data.schedule.next_run_at, data.schedule.timezone)}.`
   if (data.schedule_enabled) return 'Waiting for the next scheduled cycle.'
   return data.mode === 'replay' ? 'The schedule is off. Start a shadow batch to see the research flow.' : 'No jobs are queued. The schedule is disabled.'
+}
+
+export function laneLabel(bot: Pick<BDBot, 'id' | 'name'> & { display_name?: string } | undefined, fallbackId = ''): string {
+  const ident = bot?.id || fallbackId
+  const privateLabel = bot?.display_name?.trim()
+  if (privateLabel) return privateLabel
+  if (ident.toLowerCase().includes('healthcare')) return `Healthcare (${ident})`
+  return bot?.name?.trim() || ident || 'Research lane'
+}
+
+export function laneOptionLabel(bot: Pick<BDBot, 'id' | 'name' | 'enabled'> & { display_name?: string }): string {
+  const label = laneLabel(bot)
+  return bot.enabled === false ? `${label} · disabled` : label
+}
+
+export function laneFlowCounts(data: Pick<BDSnapshot, 'bots' | 'jobs' | 'packets' | 'job_counts'>, lane: string): {
+  queuedLeased: number; running: number; completed: number; pending: number
+} {
+  const pending = (data.packets ?? []).filter(packet =>
+    (lane === 'all' || packet.bot_id === lane)
+    && packetOutcome(packet) === 'supported'
+    && packet.review_status === 'human_review_required'
+  ).length
+  if (lane === 'all') {
+    const counts = data.job_counts
+    if (counts) {
+      return {
+        queuedLeased: (counts.queued ?? 0) + (counts.leased ?? 0),
+        running: counts.running ?? 0,
+        completed: counts.completed ?? 0,
+        pending,
+      }
+    }
+  }
+  const bot = lane === 'all' ? undefined : data.bots.find(item => item.id === lane)
+  const jobs = (data.jobs ?? []).filter(job => lane === 'all' || job.bot_id === lane)
+  const queued = bot?.counts.queued ?? jobs.filter(job => job.state === 'queued').length
+  const leased = bot?.counts.leased ?? jobs.filter(job => job.state === 'leased').length
+  const running = bot
+    ? Math.max(0, (bot.counts.running ?? 0) - (bot.counts.leased ?? 0))
+    : jobs.filter(job => job.state === 'running').length
+  const completed = bot?.counts.completed ?? jobs.filter(job => job.state === 'completed').length
+  return { queuedLeased: queued + leased, running, completed, pending }
 }
 
 export function packetOutcome(packet: BDPacket): ResearchOutcome {

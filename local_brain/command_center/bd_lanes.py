@@ -7,6 +7,7 @@ nothing here writes outreach, CRM, or Managed Leads records.
 from __future__ import annotations
 
 YIELD_KEYS = ("proposed", "inconclusive", "rejected", "failed", "accepted")
+DISPLAY_NAME_MAX = 80
 
 SRG_HEALTHCARE = "srg-healthcare"
 
@@ -177,6 +178,59 @@ EMPTY_YIELD = {key: 0 for key in YIELD_KEYS}
 
 def empty_yield():
     return dict(EMPTY_YIELD)
+
+
+def _clean_lane_label(value):
+    if not isinstance(value, str):
+        return None
+    text = " ".join(value.split())
+    if not text or len(text) > DISPLAY_NAME_MAX:
+        return None
+    return text
+
+
+def fallback_lane_label(bot_id, name=None):
+    """Repo-safe label. Healthcare lanes include bot id so they cannot collapse."""
+    ident = bot_id.strip() if isinstance(bot_id, str) else ""
+    if ident and "healthcare" in ident.casefold():
+        return f"Healthcare ({ident})"[:DISPLAY_NAME_MAX]
+    cleaned = _clean_lane_label(name)
+    return cleaned or ident or "Research lane"
+
+
+def resolve_lane_label(*, bot_id, bot=None, icp=None, name=None):
+    """Private display_name/label, then a distinct fallback. Never uses customer names."""
+    record = bot if isinstance(bot, dict) else {}
+    profile = icp if isinstance(icp, dict) else {}
+    for value in (
+        record.get("display_name"),
+        record.get("label"),
+        profile.get("display_name"),
+        profile.get("label"),
+    ):
+        cleaned = _clean_lane_label(value)
+        if cleaned:
+            return cleaned
+    roster_name = name if name is not None else record.get("name")
+    return fallback_lane_label(bot_id, roster_name)
+
+
+def lane_option_label(label, *, enabled=True):
+    text = label if isinstance(label, str) and label.strip() else "Research lane"
+    return text if enabled else f"{text} · disabled"
+
+
+def display_label_error(data, *keys):
+    """Return the first invalid optional display_name/label key, else None."""
+    if not isinstance(data, dict):
+        return None
+    for key in keys:
+        if key not in data:
+            continue
+        value = data.get(key)
+        if _clean_lane_label(value) is None:
+            return key
+    return None
 
 
 def offers_from_icp(icp):

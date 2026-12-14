@@ -3,6 +3,7 @@
   "customer": "Example Digital Health Studio",
   "bot_ids": ["srg-healthcare"],
   "tenant_ids": ["synthetic-srg-healthcare"],
+  "display_name": "Healthcare (srg-healthcare)",
   "updated": "2026-12-10",
   "source": "operator",
   "buyer_types": {

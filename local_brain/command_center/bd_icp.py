@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from .bd_lanes import DEFAULT_QUERY_FAMILIES, SRG_HEALTHCARE
+from .bd_lanes import DEFAULT_QUERY_FAMILIES, SRG_HEALTHCARE, display_label_error
 
 logger = logging.getLogger(__name__)
 
@@ -632,6 +632,9 @@ def _validate_icp(data, bot_id, tenant_id=None):
     offer_error = _validate_offers(data)
     if offer_error:
         return "malformed_icp_profile", offer_error
+    label_error = display_label_error(data, "display_name", "label")
+    if label_error:
+        return "malformed_icp_profile", label_error
     return "ok", None
 
 

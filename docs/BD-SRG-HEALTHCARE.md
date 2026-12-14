@@ -21,6 +21,13 @@ write Managed Leads. This change does not flip live BD config, the kill switch,
   Optional `tenant_ids` must match the bot's tenant. Suppression lists are never
   merged across lanes.
 
+Studio's Research **Show** menu lists every bot, including this disabled
+lane (marked `· disabled` until enabled). Labels come from operator-private
+`display_name` or `label` on the ICP or the operator roster copy. Git falls
+back to `Healthcare (srg-healthcare)` vs `Healthcare (healthcare)` so the two
+healthcare lanes cannot collapse into one generic name. Do not put a real
+client or company name in git.
+
 The existing `healthcare` bot still loads `~/.aiia-private/bd-icp/healthcare/`
 (or `AIIA_BD_ICP_DIR/healthcare/`). Its do-not-prospect list applies only to it.
 
@@ -48,8 +55,10 @@ operator config, then:
 
    Files live directly in that folder (`*.icp.json`, `*.suppression.json`), not
    in a nested bot-id directory. Copy the placeholder examples, then replace the
-   fake customer and organization names with the private list. Never commit those
-   files.
+   fake customer and organization names with the private list. Set
+   `display_name` (or `label`) on the ICP **or** the operator roster copy to the
+   human-readable Studio name for this lane. Never commit those files. The
+   example ships `"display_name": "Healthcare (srg-healthcare)"`.
 4. `bot_ids` must be exactly `["srg-healthcare"]`. Add
    `"tenant_ids": ["synthetic-srg-healthcare"]` until an approved tenant binding
    exists. Replay still requires a `synthetic-` tenant prefix.

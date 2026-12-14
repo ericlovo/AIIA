@@ -21,7 +21,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .bd_cadence import validate_cadence
-from .bd_lanes import ALLOWED_SEGMENTS, CLIENT_RESEARCH_SEGMENTS
+from .bd_lanes import ALLOWED_SEGMENTS, CLIENT_RESEARCH_SEGMENTS, display_label_error
 
 CONFIG_PATH = Path(__file__).with_name("config") / "bd_roster.v1.json"
 ACTIVE = {"leased", "running"}
@@ -183,6 +183,9 @@ class BDConductor:
                 lane_dir = bot["icp_dir"]
                 if not isinstance(lane_dir, str) or not lane_dir.strip():
                     raise ValueError("bot.icp_dir must be a nonempty string")
+            label_error = display_label_error(bot, "display_name", "label")
+            if label_error:
+                raise ValueError("bot display_name/label must be a short nonempty string")
             if "managed_leads" in bot:
                 managed = bot["managed_leads"]
                 required = {"base_url", "client_id_env", "token_env", "workspace_id"}

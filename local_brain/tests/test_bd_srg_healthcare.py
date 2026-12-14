@@ -13,8 +13,10 @@ from local_brain.command_center.bd_icp import load_bot_profile, query_variants
 from local_brain.command_center.bd_lanes import (
     SRG_HEALTHCARE,
     format_bd_yield_section,
+    lane_option_label,
     lane_source_status,
     offer_fit_for,
+    resolve_lane_label,
 )
 from local_brain.command_center.bd_service import BDService
 from local_brain.command_center.daily_digest import collect_bd_yield
@@ -52,6 +54,65 @@ def test_roster_ships_disabled_srg_healthcare_lane():
     assert healthcare["segment"] == "healthcare"
 
 
+def test_lane_labels_stay_distinct_without_private_names():
+    healthcare = resolve_lane_label(bot_id="healthcare", name="Healthcare research")
+    vendor = resolve_lane_label(bot_id="srg-healthcare", name="Health-tech vendor research")
+    assert healthcare == "Healthcare (healthcare)"
+    assert vendor == "Healthcare (srg-healthcare)"
+    assert healthcare != vendor
+    assert "Smart" not in healthcare + vendor
+    private = resolve_lane_label(
+        bot_id="srg-healthcare",
+        bot={"display_name": "Healthcare lane B"},
+        icp={"display_name": "ignored-icp"},
+    )
+    assert private == "Healthcare lane B"
+    from_icp = resolve_lane_label(
+        bot_id="healthcare",
+        icp={"label": "Healthcare lane A"},
+    )
+    assert from_icp == "Healthcare lane A"
+    assert lane_option_label(vendor, enabled=False) == "Healthcare (srg-healthcare) · disabled"
+    assert lane_option_label(healthcare, enabled=True) == "Healthcare (healthcare)"
+
+
+def test_placeholder_example_ships_neutral_display_name():
+    icp = json.loads(EXAMPLE_ICP.read_text(encoding="utf-8"))
+    assert icp["display_name"] == "Healthcare (srg-healthcare)"
+    assert "Smart" not in json.dumps(icp)
+
+
+def test_snapshot_exposes_display_name_and_disabled_lane(tmp_path):
+    config = json.loads(CONFIG_PATH.read_text())
+    for bot in config["bots"]:
+        if bot["id"] == "srg-healthcare":
+            bot["display_name"] = "Healthcare lane B"
+    service = BDService(BDConductor(tmp_path / "jobs.sqlite", config=config, clock=lambda: 1.0))
+    snapshot = service.snapshot()
+    by_id = {bot["id"]: bot for bot in snapshot["bots"]}
+    assert by_id["healthcare"]["display_name"] == "Healthcare (healthcare)"
+    assert by_id["srg-healthcare"]["display_name"] == "Healthcare lane B"
+    assert by_id["srg-healthcare"]["enabled"] is False
+    assert "leased" in by_id["healthcare"]["counts"]
+
+
+def test_snapshot_uses_private_icp_display_name(tmp_path):
+    folder = tmp_path / "private-srg"
+    folder.mkdir()
+    icp = json.loads(EXAMPLE_ICP.read_text(encoding="utf-8"))
+    icp["display_name"] = "Healthcare lane B"
+    (folder / "profile.icp.json").write_text(json.dumps(icp), encoding="utf-8")
+    config = json.loads(CONFIG_PATH.read_text())
+    for bot in config["bots"]:
+        if bot["id"] == "srg-healthcare":
+            bot["icp_dir"] = str(folder)
+    service = BDService(BDConductor(tmp_path / "jobs.sqlite", config=config, clock=lambda: 1.0))
+    snapshot = service.snapshot()
+    by_id = {bot["id"]: bot for bot in snapshot["bots"]}
+    assert by_id["srg-healthcare"]["display_name"] == "Healthcare lane B"
+    assert by_id["healthcare"]["display_name"] == "Healthcare (healthcare)"
+
+
 def test_srg_healthcare_query_rotates_default_families_without_icp():
     labels = [pipeline.discovery_plan(SRG_HEALTHCARE, rotation=index)[0] for index in range(5)]
     assert labels == [
@@ -82,6 +143,15 @@ def test_placeholder_examples_load_as_this_lane_only(tmp_path):
     )
     assert profile.status == "ok"
     assert profile.loaded is True
+    assert profile.icp["display_name"] == "Healthcare (srg-healthcare)"
+    assert (
+        resolve_lane_label(
+            bot_id="srg-healthcare",
+            icp=profile.icp,
+            name="Health-tech vendor research",
+        )
+        == "Healthcare (srg-healthcare)"
+    )
     assert profile.customer == "Example Digital Health Studio"
     assert profile.suppression_count == 2
     assert "Northwind Wellness Apps LLC" in profile.organizations

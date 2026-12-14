@@ -9,21 +9,26 @@ await mkdir(output, { recursive: true })
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH })
 const budget = { tokens: { used: 1250, limit: 40000 }, calls: { used: 4, limit: 100 }, seconds: { used: 40, limit: 3600 } }
 const at = new Date().toISOString()
-const bots = ['Healthcare', 'PE technical diligence', 'Alumni & associations', 'Client BD'].map((name, i) => ({ id: `bot-${i}`, name, segment: name, tenant_id: `synthetic-${i}`, counts: { queued: 2, running: i === 0 ? 1 : 0, completed: 1, failed: 0 }, budgets: budget, yield_today: { proposed: 1, inconclusive: 0, rejected: 0, failed: 0, accepted: 0 } }))
+const bots = [
+  { id: 'healthcare', name: 'Healthcare research', enabled: true, segment: 'healthcare', tenant_id: 'synthetic-healthcare', counts: { queued: 2, leased: 0, running: 1, completed: 1, failed: 0 }, budgets: budget, yield_today: { proposed: 1, inconclusive: 0, rejected: 0, failed: 0, accepted: 0 } },
+  { id: 'srg-healthcare', name: 'Health-tech vendor research', display_name: 'Healthcare lane B', enabled: false, segment: 'srg-healthcare', tenant_id: 'synthetic-srg-healthcare', counts: { queued: 0, leased: 0, running: 0, completed: 0, failed: 0 }, budgets: budget, yield_today: { proposed: 0, inconclusive: 0, rejected: 0, failed: 0, accepted: 0 } },
+  ...['PE technical diligence', 'Alumni & associations', 'Client BD'].map((name, i) => ({ id: `bot-${i + 1}`, name, enabled: true, segment: name, tenant_id: `synthetic-${i + 1}`, counts: { queued: 2, leased: 0, running: 0, completed: 1, failed: 0 }, budgets: budget, yield_today: { proposed: 1, inconclusive: 0, rejected: 0, failed: 0, accepted: 0 } })),
+]
 const snapshot = {
   mode: 'replay', schedule_enabled: false, kill_switch: false,
   status_banner: { state: 'paused_schedule_off', label: 'Paused: schedule off' },
   daily_summary: { day: '2026-10-27', timezone: 'America/Chicago', candidates_proposed: 1, inconclusive: 2, failed: 0, awaiting_human_review: 1 },
   bots, budget,
-  jobs: [{ id: 'queue-1', bot_id: 'bot-1', tenant_id: 'synthetic-1', segment: 'PE technical diligence', state: 'queued', step: 'queued', created_at: at, started_at: null, heartbeat_at: null }, { id: 'job-1', bot_id: 'bot-0', tenant_id: 'synthetic-0', segment: 'Healthcare', state: 'running', step: 'Extracting public evidence', created_at: at, started_at: at, heartbeat_at: at }],
-  events: [{ id: 'event-1', kind: 'job_running', message: 'Research started from recorded public evidence.', created_at: at, bot_id: 'bot-0', job_id: 'job-1' }],
-  packets: [{ id: 'packet-1', index: 0, candidate_status: 'supported', candidate_reason: 'source_supported_candidate', job_id: 'previous-job', bot_id: 'bot-0', tenant_id: 'synthetic-0', segment: 'Healthcare', created_at: at, mode: 'replay', review_status: 'human_review_required', organization: 'Synthetic Health Group', source_url: 'https://example.com/research', source_quote: 'Synthetic source quotation for review.', emails: ['research@example.com'], phones: ['+1 202-555-0100'], signals: ['Expansion announcement in recorded source.'], insights: ['Explore demand for intake automation.'], summary: 'Synthetic evidence packet for review. This is not a real prospect.', offer_fit: { offer: 'EHR/FHIR/HL7 integration', reason: 'Public evidence mentions fhir, which maps to EHR/FHIR/HL7 integration.' } }],
+  job_counts: { queued: 4, leased: 0, running: 1, completed: 4, failed: 0, cancelled: 0 },
+  jobs: [{ id: 'queue-1', bot_id: 'bot-1', tenant_id: 'synthetic-1', segment: 'PE technical diligence', state: 'queued', step: 'queued', created_at: at, started_at: null, heartbeat_at: null }, { id: 'job-1', bot_id: 'healthcare', tenant_id: 'synthetic-healthcare', segment: 'healthcare', state: 'running', step: 'Extracting public evidence', created_at: at, started_at: at, heartbeat_at: at }],
+  events: [{ id: 'event-1', kind: 'job_running', message: 'Research started from recorded public evidence.', created_at: at, bot_id: 'healthcare', job_id: 'job-1' }],
+  packets: [{ id: 'packet-1', index: 0, candidate_status: 'supported', candidate_reason: 'source_supported_candidate', job_id: 'previous-job', bot_id: 'healthcare', tenant_id: 'synthetic-healthcare', segment: 'healthcare', created_at: at, mode: 'replay', review_status: 'human_review_required', organization: 'Synthetic Health Group', source_url: 'https://example.com/research', source_quote: 'Synthetic source quotation for review.', emails: ['research@example.com'], phones: ['+1 202-555-0100'], signals: ['Expansion announcement in recorded source.'], insights: ['Explore demand for intake automation.'], summary: 'Synthetic evidence packet for review. This is not a real prospect.', offer_fit: { offer: 'EHR/FHIR/HL7 integration', reason: 'Public evidence mentions fhir, which maps to EHR/FHIR/HL7 integration.' } }],
   health: { qwen: { status: 'replay', detail: 'Recorded extraction' }, jev: { status: 'replay', detail: 'Recorded verdicts' }, managed_leads: { status: 'data_unavailable', detail: 'Staging API is not connected' } },
   model_activity: { qwen: { status: 'replay', active_jobs: [], calls: 0, completed: 0, replayed: 3, errors: 0, last_event_at: at, latency_ms: null }, jev: { status: 'replay', active_jobs: [], calls: 0, completed: 0, replayed: 2, errors: 0, last_event_at: at, latency_ms: null } },
   jev: { calls_per_minute: 2, verdict_mix: { Choice: 1, Score: 1, Noul: 0 }, latency_ms: null, errors: null },
 }
 try {
-  for (const width of [1440, 390]) {
+  for (const width of [1440, 1024, 390]) {
     const context = await browser.newContext({ viewport: { width, height: 1000 } })
     const page = await context.newPage()
     const errors = [], posts = []
@@ -77,24 +82,54 @@ try {
     await page.getByRole('status', { name: 'Conductor status' }).getByText('Paused: schedule off', { exact: true }).waitFor()
     await page.getByRole('region', { name: 'Daily research summary' }).getByText('Candidates proposed', { exact: true }).waitFor()
     await page.locator('.bd-packet').getByText('Synthetic Health Group', { exact: true }).waitFor()
-    await page.getByText('Offer fit: EHR/FHIR/HL7 integration', { exact: false }).waitFor()
+    await page.locator('.bd-packet').getByText('EHR/FHIR/HL7 integration').waitFor()
+    await page.getByRole('link', { name: 'Open source evidence' }).waitFor()
+    assert.equal(await page.locator('.bd-packet details').getAttribute('open'), null)
+    assert.equal(await page.getByText('Email: research@example.com', { exact: true }).isVisible(), false)
     await page.getByText('Today · 1 proposed · 0 inconclusive · 0 rejected · 0 failed · 0 accepted').first().waitFor()
     assert.deepEqual(await page.locator('.bd-lane-outcomes').first().locator('dd').allTextContents(), ['2', '1', '1', '0'])
+    const show = page.getByRole('combobox', { name: 'Show' })
+    const showLabels = await show.locator('option').allTextContents()
+    assert.ok(showLabels.includes('Healthcare (healthcare)'))
+    assert.ok(showLabels.includes('Healthcare lane B · disabled'))
+    assert.ok(!showLabels.includes('Healthcare research'))
+    assert.deepEqual(await page.locator('.bd-flow-counts dd').allTextContents(), ['4', '1', '4', '1'])
+    await show.selectOption('srg-healthcare')
+    assert.equal(await show.inputValue(), 'srg-healthcare')
+    assert.deepEqual(await page.locator('.bd-flow-counts dd').allTextContents(), ['0', '0', '0', '0'])
+    await page.getByText('No packets in this view yet.', { exact: false }).waitFor()
+    await page.getByText('Disabled lane', { exact: true }).waitFor()
+    await show.selectOption('healthcare')
+    assert.deepEqual(await page.locator('.bd-flow-counts dd').allTextContents(), ['2', '1', '1', '1'])
+    await page.locator('.bd-packet').getByText('Synthetic Health Group', { exact: true }).waitFor()
+    if (width === 1024) {
+      await page.locator('.bd-view-controls').screenshot({ path: join(output, 'bd-show-healthcare-1024.png'), animations: 'disabled' })
+      await page.locator('.bd-flow-summary').screenshot({ path: join(output, 'bd-flow-healthcare-1024.png'), animations: 'disabled' })
+      await page.locator('.bd-packet').screenshot({ path: join(output, 'bd-packet-collapsed-1024.png'), animations: 'disabled' })
+      await show.selectOption('srg-healthcare')
+      await page.locator('.bd-view-controls').screenshot({ path: join(output, 'bd-show-srg-disabled-1024.png'), animations: 'disabled' })
+      await page.locator('.bd-flow-summary').screenshot({ path: join(output, 'bd-flow-srg-1024.png'), animations: 'disabled' })
+      await show.selectOption('healthcare')
+    }
+    await show.selectOption('all')
     await page.getByText('Live', { exact: true }).waitFor()
     await page.getByRole('region', { name: 'Work queue', exact: true }).getByText('PE technical diligence', { exact: true }).first().waitFor()
     assert.equal(await page.locator('.bd-model-working').count(), 0, 'replay never claims active inference')
     await page.getByRole('combobox', { name: 'Packet review status' }).selectOption('dismissed')
     await page.getByRole('region', { name: 'Completed research', exact: true }).getByRole('button', { name: 'Review packet' }).click()
     assert.equal(await page.locator('.bd-packet').evaluate(el => document.activeElement === el), true, 'review jump focuses the evidence card')
-    await page.getByText('Synthetic source quotation for review.', { exact: true }).waitFor({ state: 'visible' })
+    await page.locator('.bd-packet-quote').getByText('Synthetic source quotation for review.', { exact: true }).waitFor({ state: 'visible' })
     await page.screenshot({ path: join(output, `bd-review-open-${width}.png`), animations: 'disabled' })
     await page.locator('.bd-page').evaluate(el => { el.scrollTop = 0 })
     await page.screenshot({ path: join(output, `bd-action-${width}.png`), fullPage: true })
     assert.equal(await page.getByRole('link', { name: 'Research', exact: true }).getAttribute('aria-current'), 'page')
     assert.equal(await page.getByLabel('Jev router', { exact: true }).getByText('Unavailable').count(), 2)
     assert.equal(await page.locator('.bd-packet details').getAttribute('open'), '')
-    assert.equal(await page.getByRole('link', { name: 'Open source evidence' }).getAttribute('href'), 'https://example.com/research')
+    assert.equal(await page.locator('.bd-packet .bd-packet-source').getAttribute('href'), 'https://example.com/research')
     await page.getByText('Email: research@example.com', { exact: true }).waitFor()
+    if (width === 1024) {
+      await page.locator('.bd-packet').screenshot({ path: join(output, 'bd-packet-details-1024.png'), animations: 'disabled' })
+    }
     await page.screenshot({ path: join(output, `bd-evidence-${width}.png`), fullPage: true })
     await page.locator('.bd-page').evaluate(el => { el.scrollTop = 0 })
     await page.screenshot({ path: join(output, `bd-${width}.png`), fullPage: true })
@@ -134,7 +169,7 @@ try {
     await page.getByRole('button', { name: 'Restore', exact: true }).click()
     await page.getByRole('combobox', { name: 'Packet review status' }).selectOption('human_review_required')
     await page.locator('.bd-packet').getByText('Synthetic Health Group', { exact: true }).waitFor()
-    await page.getByText('Offer fit: EHR/FHIR/HL7 integration', { exact: false }).waitFor()
+    await page.locator('.bd-packet').getByText('EHR/FHIR/HL7 integration').waitFor()
     await page.getByText('Today · 1 proposed · 0 inconclusive · 0 rejected · 0 failed · 0 accepted').first().waitFor()
     const live = structuredClone(current)
     live.mode = 'live'
@@ -210,7 +245,7 @@ try {
     await page.screenshot({ path: join(output, `bd-outcome-history-${width}.png`), animations: 'disabled' })
     const writesBeforeInspection = posts.length
     await history.getByRole('listitem').filter({ hasText: 'Synthetic watch result' }).getByRole('button', { name: 'Inspect evidence' }).click()
-    await page.locator('#bd-packet-history-1').getByRole('link', { name: 'Open source evidence' }).waitFor({ state: 'visible' })
+    await page.locator('#bd-packet-history-1 .bd-packet-source').first().waitFor({ state: 'visible' })
     assert.equal(await page.getByRole('combobox', { name: 'Research outcome' }).inputValue(), 'history')
     assert.equal(posts.length, writesBeforeInspection, 'inspecting history does not mutate reviews')
     assert.equal(await page.locator('.bd-page').evaluate(el => el.scrollWidth > el.clientWidth), false)
