@@ -1,0 +1,32 @@
+.agent-directory .agent-field :is(input, textarea, select),
+.agent-directory select {
+  min-height: 48px;
+  font-size: 1rem;
+  background: var(--glass-inset);
+}
+.agent-directory .agent-field :is(input, textarea)::placeholder {
+  color: var(--glass-muted);
+}
+.studio-glass .studio-surface .agent-inspector {
+  background: var(--glass-inset);
+}
+.bots-page .bot-search input { min-height: 48px; }
+.bot-workspace .bot-tile { padding: 14px; }
+.bot-workspace .bot-tile .bot-foot,
+.bot-workspace .bot-tile .bot-recent { display: none; }
+.bot-workspace .bot-tile .bot-name { margin-top: 8px; }
+.bot-workspace .bot-tile .bot-name + p { margin-bottom: 0; }
+@media (max-height: 650px), (max-width: 640px) {
+  .studio-glass .studio-surface[data-view="bots"] .bots-page .studio-page-header,
+  .studio-glass .studio-surface .agent-directory .studio-page-header {
+    min-height: 0;
+    padding: 12px 16px;
+    flex-direction: row;
+    align-items: center;
+  }
+  .bots-page .bot-tile { padding: 14px; }
+  .bots-page .bot-tile .bot-name { margin-top: 8px; }
+  .bots-page .bot-tile .bot-name + p { margin: 4px 0 8px; }
+  .bots-page .bot-emblem { width: 34px; height: 34px; border-radius: 11px; }
+  .bots-page .bot-foot { padding-top: 8px; }
+}

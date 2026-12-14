@@ -10,9 +10,10 @@ const dist = process.env.STUDIO_DIST_DIR || join(process.cwd(), 'dist')
 await mkdir(output, { recursive: true })
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH })
 try {
-  for (const width of [1440, 390]) {
-    const context = await browser.newContext({ viewport: { width, height: 1000 }, serviceWorkers: 'block' })
+  for (const width of [900, 1440, 390]) {
+    const context = await browser.newContext({ viewport: { width, height: width === 900 ? 580 : 1000 }, serviceWorkers: 'block' })
     const page = await context.newPage()
+    page.setDefaultTimeout(10000)
     const errors = [], blocked = [], posts = []
     let fail = false, failAfterRelease = false, historyFail = false, release
     let agents = [
@@ -26,6 +27,8 @@ try {
       ['Knowledge Keeper', 'Find the context behind earlier decisions.'], ['Customer Researcher', 'Summarize supplied customer feedback.'],
       ['Quality Partner', 'Check behavior against acceptance criteria.'], ['Release Guide', 'Collect evidence for a release review.'],
     ]) agents.push({ ...agents[1], id: name.toLowerCase().replaceAll(' ', '-'), name, mission })
+    agents[1].last_result = JSON.stringify({ summary: 'Review the failing check.', source: 'code_data' })
+    agents[2].last_result = 'import sys\nprint(sys.version)'
     page.on('pageerror', e => errors.push(e.message))
     await context.routeWebSocket('**/*', socket => socket.onMessage(() => {}))
     await context.route('**/*', async route => {
@@ -68,13 +71,32 @@ try {
     await search.fill('absent role')
     await page.getByRole('button', { name: 'Clear search' }).click()
     assert.equal(await page.locator('.bot-tile').count(), agents.length)
+    await page.getByRole('link', { name: 'Open Code Partner' }).click()
+    const result = page.getByRole('region', { name: 'Latest result' })
+    await page.getByRole('button', { name: 'Results', exact: true }).click()
+    await result.getByText('Review the failing check.', { exact: true }).waitFor()
+    assert.ok(!(await result.innerText()).includes('code_data'))
+    await result.getByText('Technical details', { exact: true }).click()
+    assert.ok((await result.innerText()).includes('code_data'))
+    await page.getByRole('link', { name: 'Open Project Guide' }).click()
+    await result.getByText('Technical details', { exact: true }).waitFor()
+    assert.ok(!(await result.innerText()).includes('import sys'))
+    await page.goBack()
+    await page.goBack()
+    assert.equal(posts.length, 0)
     await page.getByRole('link', { name: 'Open Research Scout' }).focus()
     await page.keyboard.press('Enter')
-    const task = page.getByLabel('Additional context', { exact: true })
+    const task = page.getByRole('textbox', { name: /^What should .* do\?$/ })
     await task.waitFor()
     assert.equal(new URL(page.url()).hash, '#/bots/research')
     assert.equal(await page.getByLabel('Temperature').count(), 0)
     assert.equal(await task.getAttribute('maxlength'), '8000')
+    if (width === 900) {
+      for (const control of [task, page.getByRole('button', { name: 'Send task' }), page.getByRole('button', { name: 'Research brief' })]) {
+        const box = await control.boundingBox()
+        assert.ok(box.height >= 48 && box.y >= 0 && box.y + box.height < 580, 'Duo task controls fit on screen')
+      }
+    }
     const historyRegion = page.getByRole('region', { name: 'History', exact: true })
     await historyRegion.getByText('1–20 of 25 runs · Newest first').waitFor()
     assert.equal(await historyRegion.locator('summary').first().textContent().then(t => t.includes('Research task 25')), true)
@@ -98,7 +120,7 @@ try {
     await page.getByRole('link', { name: 'Open Code Partner' }).click()
     await page.getByRole('region', { name: 'Code Partner interaction' }).waitFor()
     assert.equal(await task.inputValue(), '')
-    await page.getByRole('region', { name: 'History', exact: true }).getByText('No runs yet. Run a use case or send a task to start.').waitFor()
+    await page.getByRole('region', { name: 'History', exact: true }).getByText('Your task history will appear here.').waitFor()
     await page.goBack()
     await page.getByRole('button', { name: 'Working...', exact: true }).waitFor()
     assert.equal(await task.isDisabled(), true)
@@ -139,6 +161,7 @@ try {
     await task.fill('Keep this other bot draft')
     release()
     await page.getByRole('link', { name: 'Open Research Scout' }).click()
+    await page.getByRole('alert').getByText('Error details', { exact: true }).click()
     await page.getByRole('alert').getByText(/fixture_delayed_failure/).waitFor()
     assert.equal(await task.inputValue(), 'Try another experiment')
     await page.getByRole('link', { name: 'Open Code Partner' }).click()
@@ -175,7 +198,7 @@ try {
     await page.getByRole('region', { name: 'History', exact: true }).getByText(/History unavailable/).waitFor()
     historyFail = false
     await page.getByRole('button', { name: 'Retry history', exact: true }).click()
-    await page.getByRole('region', { name: 'History', exact: true }).getByText('No runs yet. Run a use case or send a task to start.').waitFor()
+    await page.getByRole('region', { name: 'History', exact: true }).getByText('Your task history will appear here.').waitFor()
     assert.deepEqual(errors, [])
     assert.deepEqual(blocked, [])
     console.log(`${width}px: Bots workspace, keyboard selection, task success/failure, switch/back pending guard, no automatic execution, More and layout passed`)
