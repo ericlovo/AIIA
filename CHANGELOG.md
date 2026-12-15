@@ -19,11 +19,11 @@ All notable changes to AIIA are documented here. This project adheres to
 
 ### Changed
 
-- **Research Show menu segments healthcare lanes.** Studio lists each bot,
-  including disabled ones (`· disabled`). The label is operator-private
-  `display_name` / `label` (ICP or roster copy); git falls back to
-  `Healthcare (<bot_id>)` so the two healthcare lanes stay distinct. Choosing a
-  lane filters flow stats and candidate cards. Packet cards keep company,
+- **Research topics keep healthcare lanes distinct.** Studio's Research topic
+  picker lists each bot, including disabled ones (`· disabled`). The label is
+  operator-private `display_name` / `label` (ICP or roster copy); git falls back
+  to `Healthcare (<bot_id>)` so the two healthcare lanes stay distinct. Choosing
+  a lane filters flow stats and candidate cards. Packet cards keep company,
   offer-fit, source, and triage visible; secondary metadata sits in Details.
 
 - **BD suppression matching strips generic org-type words.** Candidate and

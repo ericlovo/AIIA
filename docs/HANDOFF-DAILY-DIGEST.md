@@ -1,6 +1,6 @@
 # Daily Digest — Mini enablement
 
-Studio build-out item 2. One scheduled digest: **product status** at the top
+Studio build-out item 2. One scheduled digest with optional Slack lead highlights, then **product status**
 (shipped / blocked / waiting on you), then a **Customers** block in the same
 form, then a short **Needs a decision** list, then a compressed agent/loop
 footer. Repo, CI, and Mindmoor drift collectors from #104 still feed those
@@ -13,6 +13,28 @@ touched.
 Built-in task `daily_digest` fires **daily at 07:40 America/Chicago**.
 Daily Brief stays at 07:00 Chicago. Catch-up after a restart is at most
 once per local day. Jobs shows `daily 07:40 America/Chicago`.
+
+## Optional private Slack leads
+
+The existing post can lead with up to three dated opportunities across
+permitted workspaces. Each line links to public evidence and the exact
+record for manual review. No lead content enters the digest inbox, a
+model prompt or an outreach queue. A source date describes the evidence.
+Check the live deadline and eligibility before acting.
+
+On the Mini this requires the existing managed_leads.read egress exception,
+`AIIA_MANAGED_LEADS_READ_ENABLED=1`, and the configured private Slack
+destination. The owner-only file `~/.config/aiia/lead-brief.json` (0600)
+contains `teamId`, `channelId` and a `readers` map of workspace IDs to
+separate read tokens. Keep tokens outside the repository. The server binds
+each token to the same workspace and destination and rechecks reader access.
+Confirm private channel membership before enabling and after changes.
+The channel binding does not enumerate Slack members.
+
+A missing file or disabled grant leaves the original post intact. A failed
+read skips that workspace. Remove the file to disable future reads, and
+revoke grants server-side when rotating readers. Check pending outbox
+entries separately if the audience changes.
 
 ## What it reads
 

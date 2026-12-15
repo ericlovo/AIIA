@@ -132,6 +132,7 @@ try {
     await openStudioView(page, "Map")
     await page.waitForFunction(() => document.querySelectorAll('[data-graph-node]').length === 3)
     const inspector = page.getByRole('complementary', { name: 'Node controls' })
+    const advanced = inspector.getByText('Advanced settings', { exact: true })
     const config = inspector.getByRole('definition')
     const row = async label => {
       const terms = await inspector.locator('dt').allInnerTexts()
@@ -144,6 +145,9 @@ try {
     await page.locator('[data-agent-target="agent-1"]').press('Enter')
     await inspector.waitFor()
     await inspector.getByText('Release Gate Reviewer', { exact: true }).waitFor()
+    assert.equal(await inspector.getByLabel('Temperature', { exact: true }).isVisible(), false)
+    assert.equal(await inspector.getByRole('button', { name: 'Run now' }).isVisible(), true)
+    await advanced.click()
     const settings = inspector.getByRole('region', { name: 'Agent settings' })
     const modelPicker = settings.getByLabel('Model', { exact: true })
     const selectedModel = () => modelPicker.evaluate(select => select.selectedOptions[0].textContent)
@@ -166,7 +170,8 @@ try {
     const text = await inspector.innerText()
     assert.ok(text.includes('GO verdict.'))
     assert.ok(!text.includes('TAIL_MARKER'), 'last result must be truncated')
-    assert.ok(text.includes('local_model_unavailable'))
+    assert.ok(text.includes('the local model is unavailable.'))
+    assert.ok(!text.includes('local_model_unavailable'))
     const rect = await inspector.boundingBox()
     assert.ok(rect.x >= 0 && rect.x + rect.width <= width)
     await page.screenshot({ path: join(output, `inspector-config-${width}.png`) })
@@ -226,6 +231,7 @@ try {
     await inspector.getByRole('button', { name: 'Close node controls' }).click()
     await page.locator('[data-agent-target="agent-2"]').press('Enter')
     await inspector.getByText('Docs Scout', { exact: true }).waitFor()
+    await advanced.click()
     assert.equal(await selectedModel(), 'llama3.1:8b · 8.0B')
     assert.equal(await row('Tools'), 'None')
     assert.ok(!(await inspector.innerText()).includes('Last error'))
@@ -262,6 +268,7 @@ try {
     await inspector.getByRole('button', { name: 'Close node controls' }).click()
     await page.locator('[data-agent-target="agent-2"]').press('Enter')
     await inspector.getByText('Docs Scout', { exact: true }).waitFor()
+    await advanced.click()
     gatePatches = true
     await modelPicker.selectOption('qwen3:8b')
     await until(() => gates.length === 1, 'first model PATCH not held')
@@ -310,7 +317,7 @@ try {
     await page.screenshot({ path: join(output, `inspector-run-pending-${width}.png`) })
     holdRun = null
     release()
-    await runForm.getByRole('status').filter({ hasText: 'Run finished on llama3.1:8b in 2.3s.' }).waitFor()
+    await runForm.getByRole('status').filter({ hasText: 'Run finished in 2.3s.' }).waitFor()
     await inspector.getByText('Synthetic run output.', { exact: true }).waitFor()
     assert.equal(runCalls.length, 1)
 
@@ -328,6 +335,8 @@ try {
     await inspector.getByRole('button', { name: 'Close node controls' }).click()
     await page.locator('[data-agent-target="agent-3"]').press('Enter')
     await inspector.getByText('Busy Builder', { exact: true }).waitFor()
+    assert.equal(await runTask.isDisabled(), true)
+    await advanced.click()
     await settings.getByText('Running now. Changes apply to the next run.', { exact: true }).waitFor()
     assert.equal(await settings.getByLabel('Max tokens', { exact: true }).isEnabled(), true)
     await settings.getByLabel('Max tokens', { exact: true }).fill('900')
@@ -339,10 +348,11 @@ try {
     await inspector.getByRole('button', { name: 'Close node controls' }).click()
     await page.locator('[data-agent-target="agent-2"]').press('Enter')
     await inspector.getByText('Docs Scout', { exact: true }).waitFor()
+    await advanced.click()
     await inspector.getByRole('form', { name: 'Run agent' }).getByLabel('Task for this run', { exact: true }).fill('Check the docs.')
     await inspector.getByRole('button', { name: 'Close node controls' }).focus()
     const reached = []
-    for (let i = 0; i < 13; i++) {
+    for (let i = 0; i < 14; i++) {
       await page.keyboard.press('Tab')
       reached.push(await page.evaluate(() => {
         const el = document.activeElement
@@ -351,10 +361,10 @@ try {
       }))
     }
     assert.deepEqual(reached, [
-      'select:Model', 'input:Temperature', 'input:Max tokens', 'input:One-liner',
+      'textarea:Task for this run', 'button:Run now', 'button:Assign work', 'button:Edit agent',
+      'summary:Advanced settings', 'select:Model', 'input:Temperature', 'input:Max tokens', 'input:One-liner',
       'select:Output channel', 'input:Suite', 'input:Loop',
-      'input:Loop interval (min)', 'input:Loop runs per day', 'textarea:Task for this run',
-      'button:Run now', 'button:Assign work', 'button:Edit agent',
+      'input:Loop interval (min)', 'input:Loop runs per day',
     ])
 
     // A failure on a field low in a scrolled inspector is reported beside that field, in view.

@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 from local_brain.command_center import attention
@@ -37,6 +37,8 @@ from local_brain.command_center.deployment_verification import verified_receipt
 
 MAX_BODY = 2_800
 SLACK_BODY_MAX = 3_000
+LEAD_LIMIT = 3
+LEAD_BUDGET = 1_795
 VERDICT_CHARS = 80
 NOTE_CHARS = 90
 DIGEST_LINE_MAX = 200
@@ -2475,6 +2477,99 @@ def _proposed_change(result: str) -> str:
     return "Review the proposed " + escape(subject) + "."
 
 
+_LEAD_PHONE = re.compile(r"(?<!\w)\+?\(?\d(?:[(). -]*\d){9,14}(?!\w)")
+
+
+def _lead_text(value: str, limit: int) -> str:
+    """Keep board text out of Slack's mention, link and formatting syntax."""
+    text = " ".join(value.split())
+    text = re.sub(
+        r"<[^>]*>|\S*@\S*|(?:\w+://|www\.|\b[\w-]+\.[a-z]{2,}\b)\S*", " ", text, flags=re.I
+    )
+    text = _LEAD_PHONE.sub(" ", text)
+    text = re.sub(r"[*_~\x60|<>\x00-\x1f\u202a-\u202e\u2066-\u2069]", " ", text)
+    # Truncate before escaping, with enough room for each Slack entity.
+    text = " ".join(text.split())
+    limit = max(1, limit - 4 * text[:limit].count("&"))
+    if len(text) > limit:
+        clipped = text[: limit - 1].rsplit(" ", 1)[0].rstrip(".,/- ")
+        text = (clipped or text[: limit - 1]) + "…"
+    return escape(text)
+
+
+def _lead_summary(signal: str, limit: int) -> str:
+    # Prefer a complete thought to the beginning of the following sentence.
+    first = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9])", " ".join(signal.split()), maxsplit=1)[0]
+    return _lead_text(first if len(first) >= 32 else signal, limit)
+
+
+def _lead_source(url: str) -> str:
+    # Links are displayed, never fetched. Require a public-looking DNS name,
+    # no userinfo or contact details, and no way to terminate the Slack link.
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return ""
+    decoded = unquote(url)
+    if (
+        parts.scheme != "https"
+        or not re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,63}(?::443)?", parts.netloc, re.I)
+        or (parts.hostname or "").endswith((".local", ".internal", ".localhost", ".lan"))
+        or re.search(r"[\s<>|\\@\x00-\x1f\x7f]", url)
+        or re.search(r"[@<>|\r\n]|[?&](?:token|key|email|phone|signature)=", decoded, re.I)
+        or _LEAD_PHONE.search(decoded)
+    ):
+        return ""
+    return escape(url)
+
+
+def lead_lines(boards: list[dict]) -> list[str]:
+    """Select recent, sourced leads across workspaces without forwarding contact fields."""
+    candidates = []
+    for board in boards:
+        tenant = board["workspaceId"]
+        client = _lead_text(board["name"], 32)
+        if not tenant or not client:
+            continue
+        for item in board["items"]:
+            delivery = item.get("deliveryId") or ""
+            record = item.get("accountId") or item.get("candidateId")
+            source = _lead_source(item.get("source") or "")
+            name = item.get("name") or ""
+            org = _lead_text(name.split(" / ", 1)[0] if len(name) > 64 else name, 64)
+            if not source or not org or not record:
+                continue
+            key = json.dumps([tenant, delivery, record], separators=(",", ":"))
+            link = (
+                f"https://managed-leads.vercel.app/?workspace={quote(tenant, safe='')}"
+                f"#lead={quote(key, safe='')}"
+            )
+            stamp = _parse_stamp(item.get("date"))
+            day = stamp.date().isoformat() if stamp else ""
+            start = f"• *{client}* · {org} — "
+            end = f" · {day or 'Undated'} · <{source}|Source> · <{link}|Review>"
+            room = (LEAD_BUDGET - 2) // LEAD_LIMIT - len(start) - len(end)
+            signal = _lead_summary(item.get("signal") or "", min(166, max(36, room)))
+            if signal:
+                candidates.append((day, tenant, key, start + signal + end))
+
+    # Go around once before taking another lead from the same client.
+    candidates.sort(key=lambda row: row[0], reverse=True)
+    lines: list[str] = []
+    chosen: set[str] = set()
+    for _ in range(LEAD_LIMIT):
+        visited: set[str] = set()
+        for _, tenant, key, line in candidates:
+            if tenant in visited or key in chosen or len("\n".join([*lines, line])) > LEAD_BUDGET:
+                continue
+            visited.add(tenant)
+            chosen.add(key)
+            lines.append(line)
+            if len(lines) == LEAD_LIMIT:
+                return lines
+    return lines
+
+
 def format_slack_digest(
     *,
     date: str,
@@ -2491,6 +2586,7 @@ def format_slack_digest(
     run_counts: dict[str, int] | None = None,
     now: datetime | None = None,
     bd_yield: dict[str, Any] | str | None = None,
+    lead_lines: list[str] | None = None,
 ) -> str:
     """Action-first Slack summary; detailed history remains in Studio."""
     catalog = list(products) if products is not None else load_products()
@@ -2789,7 +2885,9 @@ def format_slack_digest(
             decisions.append(row(product.name if product else "Inbox", escape(first) + link))
 
     lines = [f"*AIIA · {slack_header_date(date)}*"]
+    leads = [line for line in lead_lines or [] if line.strip()]
     sections = (
+        ("Leads to review", leads),
         ("Decisions", decisions + merge_reviews),
         ("Blocked", blockers + drift),
         ("Delivery", deployed),
@@ -2816,7 +2914,8 @@ def format_slack_digest(
     last_heading = ""
     for index, (heading, unique) in enumerate(nonempty):
         # Reserve a row for each later section so a busy queue cannot hide shipping.
-        limit = min(3, remaining - (len(nonempty) - index - 1))
+        is_lead = heading == "Leads to review"
+        limit = LEAD_LIMIT if is_lead else min(3, remaining - (len(nonempty) - index - 1))
         heading_line = f"*{heading}*"
         if totals[heading] > 1:
             heading_line += f" · {totals[heading]} total"
@@ -2830,7 +2929,8 @@ def format_slack_digest(
             lines.extend([*prefix, entry])
             emitted += 1
             last_heading = heading
-        remaining -= emitted
+        if not is_lead:
+            remaining -= emitted
         overflow += len(unique) - emitted
     if len(lines) == 1 and not coverage and not overflow:
         lines.extend(["", "No decisions, blockers or shipments recorded."])

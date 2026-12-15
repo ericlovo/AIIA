@@ -21,7 +21,7 @@ write Managed Leads. This change does not flip live BD config, the kill switch,
   Optional `tenant_ids` must match the bot's tenant. Suppression lists are never
   merged across lanes.
 
-Studio's Research **Show** menu lists every bot, including this disabled
+Studio's Research topic picker lists every bot, including this disabled
 lane (marked `· disabled` until enabled). Labels come from operator-private
 `display_name` or `label` on the ICP or the operator roster copy. Git falls
 back to `Healthcare (srg-healthcare)` vs `Healthcare (healthcare)` so the two

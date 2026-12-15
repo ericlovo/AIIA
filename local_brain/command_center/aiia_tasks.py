@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
-from local_brain.command_center import daily_digest, slack_memory_posts
+from local_brain.command_center import daily_digest, lead_digest, slack_memory_posts
 from local_brain.command_center.memory_inbox import LOCAL_PROPOSAL_SOURCES
 from local_brain.scripts.daily_report import generate_report
 
@@ -2355,12 +2355,15 @@ Be specific and reference actual file names. Keep each point to 1-2 sentences.""
             "bd_yield": bd_yield,
         }
         body = daily_digest.build_digest(run_counts=run_counts, **shared)
-        slack_body = daily_digest.format_slack_digest(run_counts=run_counts, **shared)
         await self._progress("daily_digest", 70, "Delivering")
         key = daily_digest.digest_key(date)
         idea, created = inbox.ingest(text=body, source_key=key, source="digest", project="aiia")
         delivery = "slack not configured"
         if slack_memory_posts.configured():
+            lead_lines = await lead_digest.load_lines()
+            slack_body = daily_digest.format_slack_digest(
+                run_counts=run_counts, lead_lines=lead_lines, **shared
+            )
             queued = inbox.queue_post(
                 memory_id=key,
                 idea_id=idea["id"],
