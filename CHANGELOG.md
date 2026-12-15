@@ -6,6 +6,20 @@ All notable changes to AIIA are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Studio phone layout and home-screen install.** AIIA Studio at phone
+  widths (about 375–430px, portrait first, plus landscape) uses a bottom
+  tab bar for Home / Work / Research / Bots / More, 44px targets, 16px
+  inputs so iOS does not zoom on focus, and `viewport-fit=cover` with
+  `env(safe-area-inset-*)` so the status row and Voice / System status
+  bar clear the notch and home indicator. A web app manifest, Apple
+  touch icon, and `apple-mobile-web-app-*` / `theme-color` meta tags let
+  it be added to the home screen as a standalone web app. No service
+  worker. Tablet and desktop keep the existing top pill nav. Phone and a
+  future native companion share `PRIMARY_VIEWS`. Heavy header artwork is
+  dropped on small screens.
+
 ### Changed
 
 - **BD suppression matching strips generic org-type words.** Candidate and

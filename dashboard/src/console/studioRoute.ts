@@ -25,6 +25,9 @@ export const VIEWS: { id: StudioView; label: string }[] = [
   { id: 'world', label: 'Map' },
 ]
 
+/** Phone tab bar and a future native companion app share this order. Remaining views live under More. */
+export const PRIMARY_VIEWS = ['home', 'assignments', 'bd', 'bots'] as const satisfies readonly StudioView[]
+
 /**
  * The Studio's location, parsed from the URL hash. Every view and every
  * cross-view jump (open this assignment, review this bucket) is a route, so it
