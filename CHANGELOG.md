@@ -6,7 +6,25 @@ All notable changes to AIIA are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Dedicated health-tech vendor BD lane.** Shipped disabled bot `srg-healthcare`
+  (`synthetic-srg-healthcare`) with private ICP schema and placeholder examples
+  (fake names only). Each bot loads only its own ICP and suppression list; a
+  33-entry healthcare do-not-prospect list does not leak. Packets carry
+  `offer_fit` for Desk. Snapshot and digest report per-lane yield (proposed,
+  inconclusive, rejected, failed, accepted). Job-board and funding-database
+  adapters stay `data_unavailable` (would need new egress or a paid key). See
+  [docs/BD-SRG-HEALTHCARE.md](docs/BD-SRG-HEALTHCARE.md).
+
 ### Changed
+
+- **Research topics keep healthcare lanes distinct.** Studio's Research topic
+  picker lists each bot, including disabled ones (`· disabled`). The label is
+  operator-private `display_name` / `label` (ICP or roster copy); git falls back
+  to `Healthcare (<bot_id>)` so the two healthcare lanes stay distinct. Choosing
+  a lane filters flow stats and candidate cards. Packet cards keep company,
+  offer-fit, source, and triage visible; secondary metadata sits in Details.
 
 - **BD suppression matching strips generic org-type words.** Candidate and
   suppressed organization names drop leading/trailing tokens such as

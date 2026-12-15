@@ -1,13 +1,14 @@
 import { useState } from 'react'
 import { ArrowUpRight, Building2, ChevronDown, ChevronRight, CirclePlus, Compass, ExternalLink, Link2Off, RefreshCw, Search, X } from 'lucide-react'
-import { publicSource, type BDBot } from './bdModel'
+import { laneLabel, laneOptionLabel, publicSource, type BDBot } from './bdModel'
 import { connectClients, disconnectClients, managedOrigin, readClient, showTopics, useManagedLeads, type Lead } from './managedLeads'
 
 export function ResearchPicker({ bots, topic, choose }: { bots: BDBot[]; topic: string; choose: (id: string) => void }) {
   const { clients, phase, selected, message } = useManagedLeads()
   const [filter, setFilter] = useState('')
   const [open, setOpen] = useState(false)
-  const active = selected ? 'Switch client' : bots.find(bot => bot.id === topic)?.name || 'Clients & topics'
+  const current = bots.find(bot => bot.id === topic)
+  const active = selected ? 'Switch client' : (current ? laneLabel(current) : 'Clients & topics')
   const linked = phase !== 'offline' && phase !== 'opening'
   const matches = clients.filter(client => client.name.toLowerCase().includes(filter.toLowerCase().trim()))
   function closePicker() {
@@ -41,7 +42,7 @@ export function ResearchPicker({ bots, topic, choose }: { bots: BDBot[]; topic: 
       {[{ id: 'all', name: 'All topics' }, ...bots].map(bot =>
         <button key={bot.id} aria-pressed={!selected && topic === bot.id}
           onClick={() => { closePicker(); showTopics(); choose(bot.id) }}>
-          <Compass size={17}/><span>{bot.name}</span>
+          <Compass size={17}/><span>{bot.id === 'all' ? bot.name : laneOptionLabel(bot)}</span>
         </button>)}
     </div>
     {message && !selected && <p className="connection-hint" role="status">{message}

@@ -100,6 +100,31 @@ test('status banner never treats a quiet system as working', async () => {
   assert.equal(statusBanner({ kill_switch: false, schedule_enabled: false, status_banner: { state: 'running', label: 'Running' } }).label, 'Paused: schedule off')
 })
 
+test('lane labels stay distinct for healthcare bots and mark disabled options', async () => {
+  const { laneLabel, laneOptionLabel, laneFlowCounts } = await import('../src/console/bdModel.ts')
+  const healthcare = { id: 'healthcare', name: 'Healthcare research', enabled: true }
+  const vendor = { id: 'srg-healthcare', name: 'Health-tech vendor research', enabled: false }
+  assert.equal(laneLabel(healthcare), 'Healthcare (healthcare)')
+  assert.equal(laneLabel(vendor), 'Healthcare (srg-healthcare)')
+  assert.equal(laneOptionLabel(vendor), 'Healthcare (srg-healthcare) · disabled')
+  assert.equal(laneLabel({ ...vendor, display_name: 'Healthcare lane B' }), 'Healthcare lane B')
+  const snapshot = {
+    bots: [
+      { ...healthcare, counts: { queued: 0, leased: 0, running: 0, completed: 50, failed: 0 } },
+      { ...vendor, counts: { queued: 1, leased: 0, running: 0, completed: 0, failed: 0 } },
+    ],
+    jobs: [],
+    packets: [{ bot_id: 'healthcare', candidate_status: 'supported', review_status: 'human_review_required', organization: 'Synthetic Orchard', source_url: 'https://example.com/a' }],
+    job_counts: { queued: 1, leased: 0, running: 0, completed: 50, failed: 0, cancelled: 0 },
+  }
+  assert.equal(laneFlowCounts(snapshot, 'all').completed, 50)
+  assert.equal(laneFlowCounts(snapshot, 'all').pending, 1)
+  assert.equal(laneFlowCounts(snapshot, 'srg-healthcare').completed, 0)
+  assert.equal(laneFlowCounts(snapshot, 'srg-healthcare').pending, 0)
+  assert.equal(laneFlowCounts(snapshot, 'healthcare').completed, 50)
+  assert.equal(laneFlowCounts(snapshot, 'healthcare').pending, 1)
+})
+
 test('withheld outcomes explain absent evidence instead of implying provider failure', async () => {
   const { researchReason, outcomeLabel } = await import('../src/console/bdModel.ts')
   assert.equal(researchReason('no_new_evidence'), 'No new evidence was found in this run.')

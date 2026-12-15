@@ -499,7 +499,12 @@ def test_candidates_require_segment_role_and_grounded_history(service):
     from local_brain.command_center.bd_pipeline import proposal_packet, synthetic_fixture
     from local_brain.command_center.bd_service import candidate_assessment
 
-    for segment in ("healthcare", "pe-technical-diligence", "alumni-associations"):
+    for segment in (
+        "healthcare",
+        "pe-technical-diligence",
+        "alumni-associations",
+        "srg-healthcare",
+    ):
         source, extraction, judgments = synthetic_fixture(segment)
         packet = proposal_packet(
             {"segment": segment, "tenant_id": "synthetic-test"}, source, extraction, judgments, {}

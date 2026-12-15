@@ -18,6 +18,7 @@ const packet = {
   candidate_status: 'supported', candidate_reason: 'source_supported_candidate', disposition: 'research',
   review_status: 'human_review_required', created_at: '2026-11-12T12:00:00Z',
   emails: [], phones: [], signals: ['Upcoming procurement'], insights: [],
+  offer_fit: { offer: 'EHR/FHIR/HL7 integration', reason: 'Public evidence mentions fhir, which maps to EHR/FHIR/HL7 integration.' },
 }
 const packetWithoutSource = {
   ...packet, id: 'bd-fixture-42:0', index: 0, organization: 'North Valley Cooperative', source_url: '',
@@ -90,6 +91,8 @@ try {
     assert.equal(new URL(page.url()).hash, '#/desk')
     await page.getByRole('heading', { name: packet.organization, exact: true }).waitFor()
     assert.equal(await page.getByRole('heading', { name: packetWithoutSource.organization, exact: true }).count(), 0)
+    await page.getByRole('heading', { name: 'Offer fit', exact: true }).waitFor()
+    await page.getByText(packet.offer_fit.offer, { exact: true }).waitFor()
     await page.getByText(packet.source_quote, { exact: true }).waitFor()
     assert.equal(await page.getByRole('link', { name: 'Open source' }).getAttribute('href'), packet.source_url)
     assert.equal(writes.length, 0)
