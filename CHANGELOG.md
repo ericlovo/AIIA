@@ -36,6 +36,13 @@ All notable changes to AIIA are documented here. This project adheres to
 
 ### Fixed
 
+- **Studio stalls while Research is open.** The BD snapshot loads every job
+  under the SQLite write lock. It ran on the Command Center event loop once a
+  second for every open tab and again on each card click, so one slow read
+  held up every Studio request. Snapshots and packet-review saves now run in a
+  worker thread, and all live-stream subscribers share one snapshot per second.
+  The kill switch stays on the loop because it cancels an asyncio task.
+
 - **BD conductor discovery starved and over-constrained its own search.** The
   seen-evidence filter now runs before the eight-item screen cap, so reviewed
   headlines no longer hide older unseen ones behind `no_new_evidence`. With a
