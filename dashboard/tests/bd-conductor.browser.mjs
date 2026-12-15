@@ -89,6 +89,7 @@ try {
     const results = () => page.getByRole('button', { name: 'Results', exact: true }).click()
     const openPicker = async () => { if (width < 731) await page.locator('.picker-toggle').click() }
     const choose = async name => {
+      if (await page.getByRole('button', { name: 'Results', exact: true }).count()) await results()
       await openPicker()
       await page.locator('.research-options').getByRole('button', { name, exact: true }).click()
     }
@@ -108,12 +109,14 @@ try {
     assert.deepEqual(await page.locator('.bd-flow-counts dd').allTextContents(), ['4', '1', '4', '1'])
     await choose('Healthcare lane B · disabled')
     await page.getByText('No results in this view yet.', { exact: false }).waitFor()
+    if (width === 1024) {
+      await openPicker()
+      await page.locator('.research-picker').screenshot({ path: join(output, 'bd-show-srg-disabled-1024.png'), animations: 'disabled' })
+    }
     await activity()
     assert.deepEqual(await page.locator('.bd-flow-counts dd').allTextContents(), ['0', '0', '0', '0'])
     await page.getByText('Disabled lane', { exact: true }).waitFor()
     if (width === 1024) {
-      await openPicker()
-      await page.locator('.research-picker').screenshot({ path: join(output, 'bd-show-srg-disabled-1024.png'), animations: 'disabled' })
       await page.locator('.bd-flow-summary').screenshot({ path: join(output, 'bd-flow-srg-1024.png'), animations: 'disabled' })
     }
     await choose('Healthcare (healthcare)')
