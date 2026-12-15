@@ -7,6 +7,7 @@ All methods are async and use SubprocessPool for execution.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 
 from .subprocess_pool import SubprocessPool
@@ -14,6 +15,15 @@ from .subprocess_pool import SubprocessPool
 logger = logging.getLogger("aiia.execution.git")
 
 BRANCH_PREFIX = "aiia/"
+
+# Positional git refs only. Rejects option-shaped names such as -f or --output=.
+_SAFE_GIT_REF = re.compile(r"^(?!-)[A-Za-z0-9._/@+-]+$")
+
+
+def _valid_ref(name: str) -> bool:
+    return (
+        bool(name) and ".." not in name and "\n" not in name and bool(_SAFE_GIT_REF.fullmatch(name))
+    )
 
 
 @dataclass
@@ -54,6 +64,9 @@ class GitOps:
     async def create_branch(self, name: str) -> bool:
         """Create and checkout a new aiia/ prefixed branch."""
         branch = f"{BRANCH_PREFIX}{name}" if not name.startswith(BRANCH_PREFIX) else name
+        if not _valid_ref(branch):
+            logger.error(f"Refusing invalid branch name: {name!r}")
+            return False
         rc, _, err = await self._git(["checkout", "-b", branch])
         if rc != 0:
             logger.error(f"Failed to create branch {branch}: {err}")
@@ -63,6 +76,9 @@ class GitOps:
 
     async def checkout(self, branch: str) -> bool:
         """Checkout an existing branch."""
+        if not _valid_ref(branch):
+            logger.error(f"Refusing invalid checkout ref: {branch!r}")
+            return False
         rc, _, err = await self._git(["checkout", branch])
         if rc != 0:
             logger.error(f"Failed to checkout {branch}: {err}")

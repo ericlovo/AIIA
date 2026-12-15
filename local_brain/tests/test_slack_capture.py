@@ -27,7 +27,7 @@ def configured(tmp_path, monkeypatch):
     return app
 
 
-def send(app, *, changes=None, age=0, bad_signature=False):
+def send(app, *, changes=None, age=0, bad_signature=False, omit_timestamp=False):
     fields = {
         "team_id": "T_TEST",
         "channel_id": "C_TEST",
@@ -52,14 +52,16 @@ def send(app, *, changes=None, age=0, bad_signature=False):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
+            headers = {
+                "x-slack-signature": "bad" if bad_signature else signature,
+                "content-type": "application/x-www-form-urlencoded",
+            }
+            if not omit_timestamp:
+                headers["x-slack-request-timestamp"] = timestamp
             return await client.post(
                 "/api/integrations/slack/commands",
                 content=body,
-                headers={
-                    "x-slack-request-timestamp": timestamp,
-                    "x-slack-signature": "bad" if bad_signature else signature,
-                    "content-type": "application/x-www-form-urlencoded",
-                },
+                headers=headers,
             )
 
     return asyncio.run(exercise())
@@ -144,7 +146,7 @@ def test_command_with_mention_and_idea_keeps_original_wording(configured):
     assert slack_capture.inbox().list()["ideas"][0]["text"] == text
 
 
-def send_event(app, payload, *, bad_signature=False, retry_num=None, age=0):
+def send_event(app, payload, *, bad_signature=False, retry_num=None, age=0, omit_timestamp=False):
     body = json.dumps(payload).encode()
     timestamp = str(int(time.time()) - age)
     signature = (
@@ -158,21 +160,23 @@ def send_event(app, payload, *, bad_signature=False, retry_num=None, age=0):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
+            headers = {
+                "x-slack-signature": "bad" if bad_signature else signature,
+                **(
+                    {
+                        "x-slack-retry-num": str(retry_num),
+                        "x-slack-retry-reason": "http_timeout",
+                    }
+                    if retry_num is not None
+                    else {}
+                ),
+            }
+            if not omit_timestamp:
+                headers["x-slack-request-timestamp"] = timestamp
             return await client.post(
                 "/api/integrations/slack/events",
                 content=body,
-                headers={
-                    "x-slack-request-timestamp": timestamp,
-                    "x-slack-signature": "bad" if bad_signature else signature,
-                    **(
-                        {
-                            "x-slack-retry-num": str(retry_num),
-                            "x-slack-retry-reason": "http_timeout",
-                        }
-                        if retry_num is not None
-                        else {}
-                    ),
-                },
+                headers=headers,
             )
 
     return asyncio.run(exercise())
@@ -353,4 +357,27 @@ def test_mention_queues_single_thread_receipt(configured, monkeypatch):
 def test_invalid_receipt_destination_never_saves(configured, monkeypatch):
     monkeypatch.setenv("AIIA_SLACK_ACK_ENABLED", "1")
     assert send_event(configured, mention()).status_code == 400
+    assert not slack_capture.inbox().path.exists()
+
+
+def test_events_rejects_oversized_body_with_413(configured):
+    payload = mention()
+    payload["event"]["text"] = "x" * 40_000
+    result = send_event(configured, payload)
+    assert result.status_code == 413
+    assert result.json()["detail"] == "slack_request_too_large"
+    assert not slack_capture.inbox().path.exists()
+
+
+def test_events_missing_timestamp_returns_401(configured):
+    result = send_event(configured, mention(), omit_timestamp=True)
+    assert result.status_code == 401
+    assert result.json()["detail"] == "invalid_slack_signature"
+    assert not slack_capture.inbox().path.exists()
+
+
+def test_commands_missing_timestamp_returns_401(configured):
+    result = send(configured, omit_timestamp=True)
+    assert result.status_code == 401
+    assert result.json()["detail"] == "invalid_slack_signature"
     assert not slack_capture.inbox().path.exists()

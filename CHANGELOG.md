@@ -6,6 +6,13 @@ All notable changes to AIIA are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Security
+
+- **Git refs used as subprocess arguments are validated.** `POST /v1/aiia/review-commit`
+  now accepts only `HEAD`, `HEAD~N`, `HEAD^N`, or a hex SHA, so option-shaped
+  values such as `--output=...` cannot be passed to `git log`. `GitOps.checkout`
+  and `create_branch` refuse refs that start with `-` or contain `..`.
+
 ### Changed
 
 - **BD suppression matching strips generic org-type words.** Candidate and
