@@ -54,6 +54,13 @@ All notable changes to AIIA are documented here. This project adheres to
 
 ### Added
 
+- **Flagged BD export of Desk-approved packets to Managed Leads shadow.**
+  Human `research_next` packets can be submitted as shadow-only, unconfirmed,
+  no-contact candidates through a new `managed_leads.runner` egress point.
+  Off unless `AIIA_MANAGED_LEADS_EXPORT_ENABLED=1`, the conductor kill switch
+  is off, and the bot has `managed_leads.export.enabled`. Does not change
+  `AIRGAP_ALLOWED_EGRESS`. See [Live BD activation](docs/BD-LIVE-ACTIVATION.md).
+
 - **Private BD ICP and suppression lists.** Segment bots (starting with
   `healthcare`) can load a per-customer ICP profile and do-not-prospect list
   from `~/.aiia-private/bd-icp` (or `AIIA_BD_ICP_DIR` / roster `icp_dir`).

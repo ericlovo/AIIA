@@ -1,7 +1,7 @@
 import { ConnectionError, studioFetch, studioJSON } from '../lib/connection'
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { packetOutcome, outcomeLabel, researchReason, plannedWaiting, providerStatus, scheduleQueueText, ageLabel, heartbeatFresh, publicSource, statusBanner, type BDSnapshot, type Budget } from './bdModel'
+import { packetOutcome, outcomeLabel, researchReason, plannedWaiting, providerStatus, scheduleQueueText, ageLabel, heartbeatFresh, publicSource, shadowExportLabel, statusBanner, type BDSnapshot, type Budget } from './bdModel'
 import { BDScheduleStrip } from './BDScheduleStrip'
 import { BDResearchHistory } from './BDResearchHistory'
 import { BDActivityBoard } from './BDActivityBoard'
@@ -143,6 +143,7 @@ export function BDConductor() {
                   {packet.review_status !== 'human_review_required' && <span>{packet.review_status.replaceAll('_', ' ')}</span>}
                   {packetOutcome(packet) !== 'supported' && <span>{outcomeLabel(packetOutcome(packet))}</span>}
                 </div>
+                {shadowExportLabel(packet) && <p className="bd-muted">{shadowExportLabel(packet)}</p>}
                 <details open={!!expanded[packet.id]} onToggle={event => { const open = event.currentTarget.open; setExpanded(current => current[packet.id] === open ? current : { ...current, [packet.id]: open }) }}><summary>Review evidence & contacts</summary><div className="bd-evidence">
                   {packet.summary !== packet.signals[0] && packet.signals[0] && <p>{packet.summary}</p>}
                   <p>{researchReason(packet.candidate_reason ?? (packetOutcome(packet) === 'supported' ? 'source_supported_candidate' : undefined))}</p>

@@ -189,28 +189,7 @@ class BDConductor:
             ):
                 raise ValueError("Unknown client research_segment")
             if "managed_leads" in bot:
-                managed = bot["managed_leads"]
-                required = {"base_url", "client_id_env", "token_env", "workspace_id"}
-                if (
-                    not isinstance(managed, dict)
-                    or set(managed) != required
-                    or not all(
-                        isinstance(value, str) and value.strip() for value in managed.values()
-                    )
-                ):
-                    raise ValueError("managed_leads requires exact named string configuration")
-                if (
-                    managed["base_url"] != "https://managed-leads.vercel.app"
-                    or managed["workspace_id"] != bot["tenant_id"]
-                ):
-                    raise ValueError(
-                        "Managed Leads base URL and workspace must match configured scope"
-                    )
-                if not all(
-                    re.fullmatch(r"[A-Z][A-Z0-9_]{0,100}", managed[key])
-                    for key in ("client_id_env", "token_env")
-                ):
-                    raise ValueError("Managed Leads credentials must be environment variable names")
+                self._validate_managed_leads(cfg, bot)
             hosts = bot.get("source_allowlist", [])
             if not isinstance(hosts, list):
                 raise ValueError("source_allowlist must be a list of exact hostnames")
@@ -238,6 +217,56 @@ class BDConductor:
             self._positive(schedule.get("interval_seconds"), "schedule.interval_seconds")
             if schedule["interval_seconds"] < 1:
                 raise ValueError("Schedule interval must be at least one second")
+
+    def _validate_managed_leads(self, cfg, bot):
+        managed = bot["managed_leads"]
+        if not isinstance(managed, dict):
+            raise ValueError("managed_leads requires exact named string configuration")
+        extra = dict(managed)
+        export = extra.pop("export", None)
+        if export is not None:
+            self._validate_managed_leads_export(cfg, bot, export)
+        required = {"base_url", "client_id_env", "token_env", "workspace_id"}
+        if extra:
+            if set(extra) != required or not all(
+                isinstance(value, str) and value.strip() for value in extra.values()
+            ):
+                raise ValueError("managed_leads requires exact named string configuration")
+            if (
+                extra["base_url"] != "https://managed-leads.vercel.app"
+                or extra["workspace_id"] != bot["tenant_id"]
+            ):
+                raise ValueError("Managed Leads base URL and workspace must match configured scope")
+            if not all(
+                re.fullmatch(r"[A-Z][A-Z0-9_]{0,100}", extra[key])
+                for key in ("client_id_env", "token_env")
+            ):
+                raise ValueError("Managed Leads credentials must be environment variable names")
+        elif export is None:
+            raise ValueError("managed_leads requires exact named string configuration")
+
+    @staticmethod
+    def _validate_managed_leads_export(cfg, bot, export):
+        if (
+            not isinstance(export, dict)
+            or set(export) != {"enabled", "credential_file"}
+            or type(export.get("enabled")) is not bool
+            or not isinstance(export.get("credential_file"), str)
+        ):
+            raise ValueError("managed_leads.export requires enabled and credential_file")
+        path = export["credential_file"]
+        if (
+            not path.strip()
+            or not Path(path).is_absolute()
+            or "\x00" in path
+            or any(ord(char) < 32 for char in path)
+        ):
+            raise ValueError("managed_leads.export credential_file must be an absolute path")
+        if export["enabled"] is True:
+            if cfg["mode"] != "live":
+                raise ValueError("managed_leads.export can only be enabled in live mode")
+            if bot["tenant_id"].startswith("synthetic-"):
+                raise ValueError("managed_leads.export cannot be enabled for synthetic tenants")
 
     @staticmethod
     def _positive(value, name):
@@ -784,6 +813,39 @@ class BDConductor:
             review_status=status,
             message="Local research triage updated; no outreach or CRM action",
         )
+
+    def record_export(self, job_id, index, result):
+        if not isinstance(result, dict):
+            raise ValueError("Invalid export result")
+        status = result.get("status")
+        if status not in {"exported", "export_failed", "egress_denied"}:
+            raise ValueError("Invalid export status")
+        with self._transaction() as db:
+            job = self._get(db, job_id)
+            self.packet_at(job, index)
+            record = {"status": status, "updated_at": self.clock()}
+            extra = {"packet_index": index, "export_status": status}
+            if status == "exported":
+                receipt_id = result.get("receipt_id")
+                if (
+                    not isinstance(receipt_id, str)
+                    or not receipt_id.strip()
+                    or len(receipt_id) > 64
+                ):
+                    raise ValueError("exported result requires receipt_id")
+                record["receipt_id"] = receipt_id
+                extra["receipt_id"] = receipt_id
+                if "replayed" in result:
+                    record["replayed"] = bool(result["replayed"])
+                    extra["replayed"] = record["replayed"]
+                kind = "packet_exported"
+                message = "Shadow export recorded; no outreach or promotion"
+            else:
+                kind = "packet_export_failed"
+                message = "Shadow export failed; will retry"
+            job.setdefault("packet_exports", {})[str(index)] = record
+            self._save(db, job)
+            return self._event(db, kind, job, message=message, **extra)
 
     def set_packet_review(self, job_id, index, status):
         if status not in {"human_review_required", "research_next", "watch", "dismissed"}:

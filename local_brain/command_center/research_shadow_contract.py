@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class Strict(BaseModel):
@@ -42,6 +42,62 @@ class Brief(Strict):
             ):
                 raise ValueError("unsupported exclusion rule")
         return values
+
+
+class StudioClaim(Strict):
+    """Shadow claim subset: source-backed text only, no invented dates."""
+
+    signalType: str = Field(default="", max_length=200)
+    text: str = Field(min_length=1, max_length=4000)
+    sourceUrl: str = Field(default="", max_length=4000)
+    excerpt: str = Field(default="", max_length=8000)
+    eventDate: str | None = None
+    eventDatePrecision: Literal["unknown", "year", "month", "day"]
+    publicationDate: str | None = None
+    publicationDatePrecision: Literal["unknown", "year", "month", "day"]
+    retrievedAt: str
+
+    @model_validator(mode="after")
+    def unknown_dates_are_null(self):
+        for key in ("eventDate", "publicationDate"):
+            value, precision = getattr(self, key), getattr(self, key + "Precision")
+            if precision == "unknown" and value is not None:
+                raise ValueError(key + ": unknown precision requires null")
+        if not self.retrievedAt.strip():
+            raise ValueError("retrievedAt required")
+        datetime.fromisoformat(self.retrievedAt.replace("Z", "+00:00"))
+        return self
+
+
+class StudioRoutingTrail(Strict):
+    """Live Agent Studio provenance. Not approval, identity, or a fit score."""
+
+    schemaVersion: Literal[1]
+    mode: Literal["live"]
+    triageTier: Literal["qwen-local", "qwen-cloud", "fixture-qwen"]
+    triageVerdict: Literal["advance", "hold", "drop"]
+    triageReason: str = Field(min_length=1, max_length=2000)
+    judgeModel: str = Field(min_length=1, max_length=80)
+    judgeVerdict: Literal["support", "abstain", "reject"]
+    judgeReason: str = Field(min_length=1, max_length=2000)
+    sourceUrl: str = Field(min_length=1, max_length=4000)
+    retrievedAt: str
+    freshnessLabel: str = Field(min_length=1, max_length=200)
+    labeled: str = Field(min_length=1, max_length=400)
+
+    @field_validator("schemaVersion", mode="before")
+    @classmethod
+    def integer_version(cls, value):
+        if type(value) is not int:
+            raise ValueError("integer schema version required")
+        return value
+
+    @model_validator(mode="after")
+    def retrieved_stamp(self):
+        stamp = datetime.fromisoformat(self.retrievedAt.replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            raise ValueError("retrievedAt requires a timezone")
+        return self
 
 
 class AssignmentWire(Strict):
@@ -195,6 +251,9 @@ def _normalized(payload):
     if not isinstance(candidates, list) or len(candidates) != 1:
         raise ValueError("mock supports one candidate")
     c = candidates[0]
+    if isinstance(c, dict) and "routingTrail" in c:
+        _normalize_live_candidate(c)
+        return result
     if not isinstance(c, dict) or set(c) != {
         "id",
         "org",
@@ -224,6 +283,55 @@ def _normalized(payload):
         raise ValueError("invalid gaps")
     c.update(website="", segment="", location="", classification="cold", reason="")
     return result
+
+
+def _normalize_live_candidate(candidate):
+    """Studio live packets stay shadow-only: unknown identity, pending, no contacts."""
+    allowed = {
+        "id",
+        "org",
+        "whyFit",
+        "identityStatus",
+        "decision",
+        "gaps",
+        "claims",
+        "contacts",
+        "segment",
+        "routingTrail",
+    }
+    if not isinstance(candidate, dict) or not allowed.issuperset(candidate):
+        raise ValueError("unsupported candidate fields")
+    if (
+        candidate.get("identityStatus") != "unknown"
+        or candidate.get("decision") != "pending"
+        or candidate.get("contacts") != []
+    ):
+        raise ValueError("unsupported candidate assertion")
+    trail = StudioRoutingTrail.model_validate(candidate["routingTrail"]).model_dump()
+    claims = candidate.get("claims")
+    if not isinstance(claims, list) or not 1 <= len(claims) <= 100:
+        raise ValueError("invalid claims")
+    candidate["claims"] = [StudioClaim.model_validate(claim).model_dump() for claim in claims]
+    candidate["routingTrail"] = trail
+    segment = candidate.get("segment", "")
+    if not isinstance(segment, str) or len(segment) > 200:
+        raise ValueError("invalid candidate text")
+    candidate["segment"] = segment
+    for key, limit in (("id", 200), ("org", 200), ("whyFit", 8000)):
+        if (
+            not isinstance(candidate[key], str)
+            or not candidate[key].strip()
+            or len(candidate[key]) > limit
+        ):
+            raise ValueError("invalid candidate text")
+    gaps = candidate["gaps"]
+    if (
+        not isinstance(gaps, list)
+        or len(gaps) > 100
+        or any(not isinstance(gap, str) for gap in gaps)
+    ):
+        raise ValueError("invalid gaps")
+    candidate.update(website="", location="", classification="cold", reason="")
 
 
 class MockRunnerTransport:

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ageLabel, publicSource, heartbeatFresh } from '../src/console/bdModel.ts'
+import { ageLabel, publicSource, heartbeatFresh, shadowExportLabel } from '../src/console/bdModel.ts'
 
 test('missing and malformed telemetry stays unavailable; future times do not turn negative', () => {
   const now = Date.parse('2026-10-23T12:00:00Z')
@@ -12,6 +12,16 @@ test('missing and malformed telemetry stays unavailable; future times do not tur
   assert.equal(heartbeatFresh('2026-10-23T11:59:29Z', now), false)
   assert.equal(heartbeatFresh('2026-10-23T12:01:00Z', now), false)
   assert.equal(heartbeatFresh(null, now), false)
+})
+test('shadow export label is absent until a receipt or retryable failure exists', () => {
+  assert.equal(shadowExportLabel({}), null)
+  assert.equal(shadowExportLabel({ export_status: 'disabled' }), null)
+  assert.equal(
+    shadowExportLabel({ export_status: 'exported', export_receipt_id: 'abcd1234-ef00-4000-8000-000000000001' }),
+    'Sent to Managed Leads (shadow) · receipt abcd1234…',
+  )
+  assert.equal(shadowExportLabel({ export_status: 'export_failed' }), 'export failed — will retry')
+  assert.equal(shadowExportLabel({ export_status: 'egress_denied' }), 'export failed — will retry')
 })
 test('untrusted evidence links cannot execute scripts or open local resources', () => {
   for (const value of ['javascript:alert(1)', 'file:///etc/passwd', 'data:text/html,test', '/relative', '']) assert.equal(publicSource(value), null)

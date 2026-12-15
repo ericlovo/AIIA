@@ -6,6 +6,7 @@ Under AIIA_AIRGAP the decision is made locally — deny, except for the
 explicit AIRGAP_ALLOWED_EGRESS allowlist (Voice Conductor / xai.realtime
 ephemeral token mint), the opt-in fixed Slack capture receipt transport, or the
 opt-in human-approved memory post to one allowlisted Slack channel.
+Managed Leads shadow export has a separate opt-in limited to the fixed service host.
 Denied attempts are still reported to
 Sanction so the denial lands in the audit trail. Outside air-gap the
 decision comes from Sanction's /authorize/tool endpoint and fails
@@ -51,6 +52,9 @@ EGRESS_POINTS = {
     "typesafe.routing": "advisory agent-routing suggestion (opt-in)",
     "news.fetch": "fixed public market-news searches (opt-in)",
     "typesafe.signals": "public market-evidence screening (opt-in)",
+    "managed_leads.runner": (
+        "shadow-only research export to managed-leads.vercel.app (opt-in, off by default)"
+    ),
 }
 
 PERMITTED_EGRESS = ["sanction control plane (metadata only)"]
@@ -80,6 +84,10 @@ def airgap_allows_tool(tool: str) -> bool:
         )
         or (tool == "news.fetch" and os.getenv("AIIA_NEWS_ENABLED", "") == "1")
         or (tool == "typesafe.signals" and os.getenv("AIIA_SIGNALS_ENABLED", "") == "1")
+        or (
+            tool == "managed_leads.runner"
+            and os.getenv("AIIA_MANAGED_LEADS_EXPORT_ENABLED", "") == "1"
+        )
     )
 
 
@@ -131,6 +139,15 @@ def _decide(status_code: int, data: dict) -> EgressDecision:
 
 def _airgap_decision(tool: str, server: str | None) -> EgressDecision | None:
     """Local air-gap decision, or None when air-gap is off (continue)."""
+    # This opt-in is never a grant for arbitrary hosts, including outside
+    # air-gap mode. AIRGAP_ALLOWED_EGRESS is unchanged; the flag is read here.
+    if tool == "managed_leads.runner" and (
+        not airgap_allows_tool(tool) or server != "managed-leads.vercel.app"
+    ):
+        report_denied_bg(tool, server)
+        return EgressDecision(
+            False, "denied: Managed Leads runner export not enabled or host mismatch"
+        )
     if not get_config().airgap_enabled:
         return None
     if airgap_allows_tool(tool):

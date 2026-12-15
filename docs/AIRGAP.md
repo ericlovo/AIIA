@@ -24,7 +24,8 @@ Effects, applied in `local_brain/config.py`:
 - Every registered egress point (below) is denied by `local_brain/egress.py`,
   except `xai.realtime` (Voice Conductor ephemeral token mint) and, only when
   their flags are set, `slack.capture_ack`, `slack.memory_post`,
-  `slack.file_fetch`, `typesafe.routing`, `news.fetch` and `typesafe.signals`.
+  `slack.file_fetch`, `typesafe.routing`, `news.fetch`, `typesafe.signals`, and
+  `managed_leads.runner`.
 
 Cloud API keys may remain set; they are inert except `XAI_API_KEY`, which
 Voice Conductor may use to mint a short-lived xAI token. `aiia doctor`
@@ -41,6 +42,7 @@ reports other keys as "configured but inert under AIIA_AIRGAP".
 | `slack.memory_post` | Slack memory post worker (human-approved memory text to one allowlisted channel, and the daily digest) | **conditional airgap exception** — allowed only with `AIIA_SLACK_MEMORY_POST_ENABLED=1`; otherwise denied and posts stay queued |
 | `slack.file_fetch` | Slack file worker (downloads a file a person attached to a capture mention; inbound bytes, nothing but the bot token sent) | **conditional airgap exception** — allowed only with `AIIA_SLACK_FILE_CAPTURE_ENABLED=1`; otherwise denied and files stay pending |
 | `news.fetch` / `typesafe.signals` | public signal jobs (see `PUBLIC-SIGNAL-JOBS.md`) | **conditional airgap exceptions** — `AIIA_NEWS_ENABLED=1` and `AIIA_SIGNALS_ENABLED=1` |
+| `managed_leads.runner` | BD Desk export of human-approved packets to the Managed Leads shadow ledger | **conditional airgap exception** — allowed only with `AIIA_MANAGED_LEADS_EXPORT_ENABLED=1` **and** host `managed-leads.vercel.app`. Off by default. Never added to `AIRGAP_ALLOWED_EGRESS`. Shadow only: unconfirmed identity, pending decision, no contacts. |
 | `google.tts` | speak endpoints | client never initialized; macOS `say` fallback |
 | `anthropic.claude_code` | execution engine / story runner | engine refuses to start; runner exits at arg-parse |
 | `web.fetch` | research literature loop | force-disabled + fetch guard |
@@ -77,8 +79,10 @@ config-driven, so this is an env swap, not a code change.
 `local_brain/egress.py::authorize_egress()`:
 
 - **Air-gap on** → deny, decided locally, unless the tool is in
-  `AIRGAP_ALLOWED_EGRESS` (`xai.realtime` only) or is a Slack exception whose
-  flag is set (`slack.capture_ack`, `slack.memory_post`). Denied attempts are still
+  `AIRGAP_ALLOWED_EGRESS` (`xai.realtime` only) or is a conditional exception whose
+  flag is set (`slack.capture_ack`, `slack.memory_post`, `news.fetch`,
+  `typesafe.signals`, `managed_leads.runner`, and the other flag-gated points
+  in the table). Denied attempts are still
   POSTed to Sanction `/authorize/tool` so the denial persists in the audit
   trail. A failed audit post never converts a deny into an allow. The
   Voice Conductor and Slack exceptions are local allows; they do not unset
