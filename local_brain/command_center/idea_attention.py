@@ -21,6 +21,11 @@ def classify_idea(idea):
             "activity",
             "Status summary, not a new approval. Underlying decisions remain separate.",
         )
+    if source == "self_deploy":
+        text = (idea.get("text") or "").lower()
+        if "blocked" in text or "rolled back" in text:
+            return "needs_you", "Mini self-deploy needs a person."
+        return "activity", "Mini self-deploy record, not a product decision."
     if source in ("code_review", "backlog_steward", "standup", "public_signals"):
         return (
             "verification",
@@ -32,5 +37,7 @@ def classify_idea(idea):
     )
 
 
-def new_idea_lane(source, author_id="", workspace_id=""):
-    return classify_idea(dict(source=source, author_id=author_id, workspace_id=workspace_id))[0]
+def new_idea_lane(source, author_id="", workspace_id="", text=""):
+    return classify_idea(
+        dict(source=source, author_id=author_id, workspace_id=workspace_id, text=text)
+    )[0]
