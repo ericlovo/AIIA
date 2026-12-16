@@ -82,7 +82,9 @@ def airgap_allows_tool(tool: str) -> bool:
         )
         or (tool == "news.fetch" and os.getenv("AIIA_NEWS_ENABLED", "") == "1")
         or (tool == "typesafe.signals" and os.getenv("AIIA_SIGNALS_ENABLED", "") == "1")
-        or (tool == "managed_leads.read" and os.getenv("AIIA_MANAGED_LEADS_READ_ENABLED", "") == "1")
+        or (
+            tool == "managed_leads.read" and os.getenv("AIIA_MANAGED_LEADS_READ_ENABLED", "") == "1"
+        )
     )
 
 
@@ -141,7 +143,9 @@ def _airgap_decision(tool: str, server: str | None) -> EgressDecision | None:
         not airgap_allows_tool(tool) or server != "managed-leads.vercel.app"
     ):
         report_denied_bg(tool, server)
-        return EgressDecision(False, "denied: Managed Leads read scope not enabled or host mismatch")
+        return EgressDecision(
+            False, "denied: Managed Leads read scope not enabled or host mismatch"
+        )
     if not get_config().airgap_enabled:
         return None
     if airgap_allows_tool(tool):

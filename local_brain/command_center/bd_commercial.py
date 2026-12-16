@@ -99,11 +99,17 @@ def public_excerpt(body, content_type):
     if match:
         start = max(0, match.start() - 120)
         # On location FAQs the street address can precede the opening date.
-        preceding = text[:match.start()]
-        addresses = list(re.finditer(r"\b\d{1,6}\s+(?:[\w.-]+\s+){1,4}(?:avenue|street|road|boulevard|lane|drive)\b", preceding, re.I))
+        preceding = text[: match.start()]
+        addresses = list(
+            re.finditer(
+                r"\b\d{1,6}\s+(?:[\w.-]+\s+){1,4}(?:avenue|street|road|boulevard|lane|drive)\b",
+                preceding,
+                re.I,
+            )
+        )
         if addresses:
             site_start = max(0, addresses[-1].start() - 16)
-            if len(text[site_start:match.end() + 22].encode("utf-8")) <= MAX_EXCERPT_BYTES:
+            if len(text[site_start : match.end() + 22].encode("utf-8")) <= MAX_EXCERPT_BYTES:
                 start = min(start, site_start)
         text = text[start:]
     return text.encode("utf-8")[:MAX_EXCERPT_BYTES].decode("utf-8", errors="ignore").strip()
