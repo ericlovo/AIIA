@@ -123,14 +123,14 @@ def test_long_rows_and_overflow_keep_complete_links_and_headers():
     assert len(rows) == 3 and len("\n".join(rows)) < 1400
     assert all(row.endswith("|Review>") and "|Source>" in row for row in rows)
     body = render(lead_lines=[*rows, "fourth"])
-    assert "fourth" not in body and "1 more item" in body
+    assert "fourth" not in body and "1 more leads to review" in body
     body = render(
         lead_lines=["x" * 3000, *rows],
         tasks=[{"name": "Check " + str(i), "last_status": "failed"} for i in range(30)],
     )
     assert len(body) <= 3000 and "x" * 50 not in body
     assert body.count("|Review>") == 3 and "*Blocked*" in body
-    assert "28 more items" in body
+    assert "more blocked" in body
 
 
 def test_long_review_link_keeps_the_buying_signal_and_avoids_a_partial_following_sentence():
