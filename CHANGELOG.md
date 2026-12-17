@@ -6,6 +6,15 @@ All notable changes to AIIA are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Security
+
+- **Execution engine argv is no longer taken from untrusted action fields.**
+  Option-shaped or traversing `files_affected` values are rejected before
+  they reach `ruff` / `pytest`. `DirectFixStrategy` only pip-installs a
+  PyPI distribution name. Security verification always runs `brain scan -q`
+  and ignores `scanner` / `scanner_args` on the action. Story glob
+  expansion stays inside the repo.
+
 ### Changed
 
 - **BD suppression matching strips generic org-type words.** Candidate and

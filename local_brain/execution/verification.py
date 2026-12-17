@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
+from .safety import cli_paths
 from .subprocess_pool import SubprocessPool
 
 
@@ -53,11 +54,16 @@ class Verifier:
             )
 
     async def _verify_lint(self, action: dict) -> VerificationResult:
-        files = action.get("files_affected", [])
+        files = _safe_files(action)
+        if action.get("files_affected") and not files:
+            return VerificationResult(
+                verified=False,
+                reason="no safe files_affected to check",
+            )
         if not files:
             files = ["local_brain/local_brain/execution/"]
 
-        cmd = ["ruff", "check"] + files
+        cmd = ["ruff", "check", "--", *files]
         result = await self._pool.run(cmd, cwd=self._repo_path, timeout=30)
         return VerificationResult(
             verified=result.returncode == 0,
@@ -66,7 +72,12 @@ class Verifier:
         )
 
     async def _verify_test(self, action: dict) -> VerificationResult:
-        files = action.get("files_affected", [])
+        files = _safe_files(action)
+        if action.get("files_affected") and not files:
+            return VerificationResult(
+                verified=False,
+                reason="no safe files_affected to check",
+            )
         test_files = []
         for f in files:
             if _is_test_file(f):
@@ -77,10 +88,9 @@ class Verifier:
                 if found:
                     test_files.append(found)
 
-        cmd = ["python", "-m", "pytest"]
+        cmd = ["python", "-m", "pytest", "-x", "-v", "--timeout=120"]
         if test_files:
-            cmd += test_files
-        cmd += ["-x", "-v", "--timeout=120"]
+            cmd += ["--", *test_files]
 
         result = await self._pool.run(cmd, cwd=self._repo_path, timeout=180)
         return VerificationResult(
@@ -90,11 +100,9 @@ class Verifier:
         )
 
     async def _verify_security(self, action: dict) -> VerificationResult:
-        scanner = action.get("scanner")
-        if scanner:
-            cmd = [scanner] + action.get("scanner_args", [])
-        else:
-            cmd = ["brain", "scan", "-q"]
+        # Ignore scanner/scanner_args on the action: those would spawn an
+        # attacker-chosen argv. The fixed scan is the only path.
+        cmd = ["brain", "scan", "-q"]
 
         result = await self._pool.run(cmd, cwd=self._repo_path, timeout=180)
         return VerificationResult(
@@ -127,14 +135,14 @@ class Verifier:
         )
 
     async def _verify_tech_debt(self, action: dict) -> VerificationResult:
-        files = action.get("files_affected", [])
+        files = _safe_files(action)
         if not files:
             return VerificationResult(
                 verified=None,
                 reason="No files_affected for tech debt verification",
             )
 
-        lint_cmd = ["ruff", "check"] + files
+        lint_cmd = ["ruff", "check", "--", *files]
         lint_result = await self._pool.run(lint_cmd, cwd=self._repo_path, timeout=30)
         if lint_result.returncode != 0:
             return VerificationResult(
@@ -151,7 +159,7 @@ class Verifier:
                 output=_truncate_tail(lint_result.stdout + lint_result.stderr),
             )
 
-        test_cmd = ["python", "-m", "pytest"] + test_files + ["-x", "-v"]
+        test_cmd = ["python", "-m", "pytest", "-x", "-v", "--", *test_files]
         test_result = await self._pool.run(test_cmd, cwd=self._repo_path, timeout=120)
         combined = lint_result.stdout + test_result.stdout + test_result.stderr
         return VerificationResult(
@@ -163,6 +171,13 @@ class Verifier:
             ),
             output=_truncate_tail(combined),
         )
+
+
+def _safe_files(action: dict) -> list[str]:
+    raw = action.get("files_affected", [])
+    if not isinstance(raw, list):
+        return []
+    return cli_paths(raw)
 
 
 def _is_test_file(path: str) -> bool:

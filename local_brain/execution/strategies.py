@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .safety import cli_paths
 from .subprocess_pool import SubprocessPool
 from .verification import Verifier
 
@@ -70,7 +72,7 @@ class DirectFixStrategy(ExecutionStrategy):
         return v.verified is True
 
     async def _fix_lint(self, action: dict) -> ExecutionResult:
-        files = action.get("files_affected", [])
+        files = cli_paths(action.get("files_affected") or [])
         if not files:
             return ExecutionResult(
                 success=False,
@@ -80,12 +82,12 @@ class DirectFixStrategy(ExecutionStrategy):
             )
 
         fix_result = await self._pool.run(
-            ["ruff", "check", "--fix"] + files,
+            ["ruff", "check", "--fix", "--", *files],
             cwd=self._repo_path,
             timeout=30,
         )
         fmt_result = await self._pool.run(
-            ["ruff", "format"] + files,
+            ["ruff", "format", "--", *files],
             cwd=self._repo_path,
             timeout=30,
         )
@@ -99,16 +101,18 @@ class DirectFixStrategy(ExecutionStrategy):
 
     async def _fix_dep(self, action: dict) -> ExecutionResult:
         package = action.get("package", "")
-        if not package:
+        if not _valid_pypi_name(package):
             return ExecutionResult(
                 success=False,
                 output="",
                 files_changed=[],
-                error="No package specified for dep bump",
+                error="No package specified for dep bump"
+                if not package
+                else "Invalid package name for dep bump",
             )
 
         result = await self._pool.run(
-            ["pip", "install", "--upgrade", package],
+            ["pip", "install", "--upgrade", "--", package],
             cwd=self._repo_path,
             timeout=60,
         )
@@ -324,10 +328,19 @@ class BranchPrepStrategy(ExecutionStrategy):
         return True
 
 
+_SAFE_PYPI_NAME = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$")
+_MAX_PACKAGE_LEN = 80
+
+
+def _valid_pypi_name(name: object) -> bool:
+    """Accept a PyPI distribution name, never a pip option or URL."""
+    if not isinstance(name, str) or not name or len(name) > _MAX_PACKAGE_LEN:
+        return False
+    return bool(_SAFE_PYPI_NAME.fullmatch(name))
+
+
 def _slugify(text: str, max_len: int = 40) -> str:
     """Convert text to a git-branch-safe slug."""
-    import re
-
     slug = text.lower().strip()
     slug = re.sub(r"[^a-z0-9]+", "-", slug)
     slug = slug.strip("-")

@@ -51,8 +51,31 @@ ALLOWED_GIT_OPS = [
 ]
 
 
+def is_unsafe_cli_path(path: str) -> bool:
+    """True when a path must not be passed as a subprocess argument.
+
+    Rejects option-shaped values such as --config=..., parent traversal,
+    absolute paths, and control characters. Ordinary relative repo files
+    such as local_brain/cli.py are allowed.
+    """
+    if not isinstance(path, str) or not path or path.startswith("-"):
+        return True
+    if any(ch in path for ch in ("\n", "\r", "\x00")):
+        return True
+    p = PurePosixPath(path.replace("\\", "/"))
+    return p.is_absolute() or ".." in p.parts
+
+
+def cli_paths(paths: list[str]) -> list[str]:
+    """Keep only relative repo paths that are safe as CLI operands."""
+    return [p for p in paths if isinstance(p, str) and not is_unsafe_cli_path(p)]
+
+
 def _is_forbidden(path: str) -> bool:
-    p = PurePosixPath(path)
+    if is_unsafe_cli_path(path):
+        return True
+
+    p = PurePosixPath(path.replace("\\", "/"))
 
     if path in _FORBIDDEN_PATHS or p.name in _FORBIDDEN_EXACT:
         return True

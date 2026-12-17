@@ -19,6 +19,7 @@ import os
 from typing import TYPE_CHECKING, Any
 
 from local_brain.config import get_config
+from local_brain.execution.safety import is_unsafe_cli_path
 from local_brain.ollama_client import OllamaClient
 
 if TYPE_CHECKING:
@@ -339,15 +340,25 @@ class StoryExecutor:
     @staticmethod
     def _expand_file_globs(files: list[str], repo_path: str) -> list[str]:
         """Expand glob patterns (*.py) to real file paths, relative to repo."""
+        repo = os.path.realpath(repo_path)
         expanded = []
         for f in files:
+            if not isinstance(f, str) or not f:
+                continue
             if "*" in f or "?" in f:
+                if ".." in f.replace("\\", "/").split("/"):
+                    continue
                 full = os.path.join(repo_path, f)
                 matches = globmod.glob(full)
                 for m in matches:
-                    if os.path.isfile(m):
-                        rel = os.path.relpath(m, repo_path)
+                    if not os.path.isfile(m):
+                        continue
+                    real = os.path.realpath(m)
+                    if real != repo and not real.startswith(repo + os.sep):
+                        continue
+                    rel = os.path.relpath(m, repo_path).replace(os.sep, "/")
+                    if not is_unsafe_cli_path(rel):
                         expanded.append(rel)
-            else:
+            elif not is_unsafe_cli_path(f):
                 expanded.append(f)
         return expanded
