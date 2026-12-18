@@ -24,13 +24,14 @@ import sys
 import time
 from collections.abc import Callable, Coroutine, Mapping
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
-from local_brain.command_center import daily_digest, lead_digest, slack_memory_posts
+from local_brain.command_center import daily_digest, lead_digest, review_cron, slack_memory_posts
 from local_brain.command_center.memory_inbox import LOCAL_PROPOSAL_SOURCES
 from local_brain.scripts.daily_report import generate_report
 
@@ -607,6 +608,7 @@ def _detect_doc_type(filepath: str) -> str:
 # ─────────────────────────────────────────────────────────────
 
 TASK_DEFINITIONS = {
+    **review_cron.definitions(),
     "health_journal": {
         "name": "Health Journal",
         "description": "Snapshot monitor health into AIIA memory",
@@ -801,6 +803,9 @@ class TaskRunner:
 
         # Task implementations
         self._implementations = {
+            **{
+                key: partial(review_cron.run, key) for key in review_cron.TASKS if key in self.tasks
+            },
             "health_journal": self._task_health_journal,
             "repo_sync": self._task_repo_sync,
             "code_health": self._task_code_health,
@@ -887,6 +892,8 @@ class TaskRunner:
 
     async def trigger_task(self, task_id: str) -> dict[str, Any]:
         """Manually trigger a task. Returns immediately; task runs in background."""
+        if task_id in review_cron.TASKS:
+            return {"error": "Scheduled review only"}
         if task_id not in self.tasks:
             return {"error": f"Unknown task: {task_id}"}
         if self._running_task is not None:
