@@ -399,3 +399,71 @@ def test_desk_decision_is_atomic_idempotent_and_traceable_after_restart(
     assert client.get("/api/bd/desk").json()["packets"] == []
     assert client.get("/api/bd/record").json()["receipts"] == []
     assert client.get(f"/api/bd/record/{receipt['id']}").status_code == 404
+
+
+def test_snapshot_and_triage_never_run_on_the_event_loop(route_app):
+    """A snapshot loads every job under the SQLite write lock. On the event loop
+    it froze every Studio request while a tab was open or a card was clicked."""
+    import threading
+
+    app, service = route_app
+    job = service.store.enqueue("healthcare", "synthetic-healthcare", "offloop", "research")
+    lease = service.store.lease("test-worker")
+    service.store.start(job["id"], lease["lease_token"])
+    service.store.complete(
+        job["id"], lease["lease_token"], {"packets": [{"organization": "Example"}]}
+    )
+    seen = {}
+    snapshot, review = service.snapshot, service.store.set_packet_review
+
+    def record(name, call):
+        def wrapped(*args, **kwargs):
+            seen.setdefault(name, set()).add(threading.current_thread().name)
+            return call(*args, **kwargs)
+
+        return wrapped
+
+    service.snapshot = record("snapshot", snapshot)
+    service.store.set_packet_review = record("review", review)
+    with TestClient(app) as client:
+        loop_thread = client.portal.call(lambda: threading.current_thread().name)
+        assert client.get("/api/bd/snapshot").status_code == 200
+        path = f"/api/bd/packets/{job['id']}/0/review"
+        assert client.post(path, json={"status": "watch"}).status_code == 200
+    assert seen["snapshot"] and loop_thread not in seen["snapshot"]
+    assert seen["review"] and loop_thread not in seen["review"]
+
+
+def test_live_stream_shares_one_snapshot_across_open_tabs(route_app):
+    import asyncio
+
+    from local_brain.command_center import bd_routes
+
+    app, service = route_app
+    calls = []
+    snapshot = service.snapshot
+    service.snapshot = lambda: calls.append(1) or snapshot()
+    router = bd_routes.create_router(factory=lambda: service)
+    events = next(route.endpoint for route in router.routes if route.path == "/api/bd/events")
+
+    class Tab:
+        async def is_disconnected(self):
+            return False
+
+    async def first_frame():
+        response = await events(Tab(), service)
+        stream = response.body_iterator
+        frame = await stream.__anext__()
+        await stream.aclose()
+        return frame
+
+    async def three_tabs():
+        await service.start()
+        try:
+            return await asyncio.gather(first_frame(), first_frame(), first_frame())
+        finally:
+            await service.stop()
+
+    frames = asyncio.run(three_tabs())
+    assert all(frame.startswith("event: snapshot") for frame in frames)
+    assert len(calls) == 1

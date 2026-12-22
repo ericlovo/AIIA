@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
@@ -98,6 +99,26 @@ def create_router(factory=None):
         except (OSError, sqlite3.Error, ValueError) as exc:
             raise HTTPException(503, "bd_storage_or_configuration_unavailable") from exc
 
+    # The snapshot loads every job and takes the SQLite write lock, so it must
+    # never run on the event loop: one slow read there stalls every Studio
+    # request. The live stream also shares one snapshot per second across all
+    # open tabs instead of rebuilding it once per tab.
+    stream_cache = {"at": 0.0, "body": None}
+    stream_lock = asyncio.Lock()
+
+    async def fresh_snapshot(current):
+        return await asyncio.to_thread(current.snapshot)
+
+    async def stream_snapshot(current):
+        async with stream_lock:
+            if stream_cache["body"] is None or time.monotonic() - stream_cache["at"] >= 1:
+                body = json.dumps(await fresh_snapshot(current), separators=(",", ":"))
+                stream_cache.update(at=time.monotonic(), body=body)
+            return stream_cache["body"]
+
+    def changed():
+        stream_cache["body"] = None
+
     @router.get("/desk")
     def desk(current: BDService = Depends(service)):
         return bd_desk.desk_packets(current)
@@ -135,14 +156,16 @@ def create_router(factory=None):
 
     @router.get("/snapshot")
     async def snapshot(current: BDService = Depends(ready)):
-        return current.snapshot()
+        return await fresh_snapshot(current)
 
     @router.post("/shadow", dependencies=[Depends(same_origin)])
     async def shadow(body: ShadowControl, current: BDService = Depends(ready)):
         try:
-            return {"job_ids": current.enqueue_cycle(shadow=True), "mode": "replay"}
+            job_ids = await asyncio.to_thread(current.enqueue_cycle, shadow=True)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
+        changed()
+        return {"job_ids": job_ids, "mode": "replay"}
 
     @router.post("/sources", status_code=202, dependencies=[Depends(same_origin)])
     async def import_source(body: SourceImport, current: BDService = Depends(ready)):
@@ -182,32 +205,36 @@ def create_router(factory=None):
 
     @router.post("/kill-switch", dependencies=[Depends(same_origin)])
     async def kill(body: KillControl, current: BDService = Depends(ready)):
+        # Stays on the loop: stopping cancels the active asyncio task, which is not thread-safe.
         current.set_kill_switch(body.enabled)
-        return current.snapshot()
+        changed()
+        return await fresh_snapshot(current)
 
     @router.post("/schedule", dependencies=[Depends(same_origin)])
     async def schedule(body: ScheduleControl, current: BDService = Depends(ready)):
-        current.set_schedule_enabled(body.enabled)
-        return current.snapshot()
+        await asyncio.to_thread(current.set_schedule_enabled, body.enabled)
+        changed()
+        return await fresh_snapshot(current)
 
     @router.post("/packets/{job_id}/{index}/review", dependencies=[Depends(same_origin)])
     async def review(
         job_id: str, index: int, body: ReviewControl, current: BDService = Depends(ready)
     ):
         try:
-            current.store.set_packet_review(job_id, index, body.status)
+            await asyncio.to_thread(current.store.set_packet_review, job_id, index, body.status)
         except KeyError as exc:
             raise HTTPException(404, "packet_not_found") from exc
         except ValueError as exc:
             raise HTTPException(409, "packet_not_reviewable") from exc
-        return current.snapshot()
+        changed()
+        return await fresh_snapshot(current)
 
     @router.get("/events")
     async def events(request: Request, current: BDService = Depends(ready)):
         async def stream():
             previous = None
             while not await request.is_disconnected():
-                snapshot = json.dumps(current.snapshot(), separators=(",", ":"))
+                snapshot = await stream_snapshot(current)
                 if snapshot != previous:
                     yield f"event: snapshot\ndata: {snapshot}\n\n"
                     previous = snapshot
