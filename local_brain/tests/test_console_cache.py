@@ -46,3 +46,32 @@ def test_entrypoint_reads_current_build_without_conditional_old_shell(tmp_path, 
     assert response.status_code == 200
     assert "new-hash" in response.text
     assert response.headers["cache-control"] == "no-store"
+
+
+def test_studio_pwa_files_are_served_from_the_current_build(tmp_path, monkeypatch):
+    from local_brain.command_center import server
+
+    monkeypatch.setattr(server, "REACT_DIST", tmp_path)
+    (tmp_path / "manifest.webmanifest").write_text('{"name":"AIIA Studio"}')
+    (tmp_path / "apple-touch-icon.png").write_bytes(b"\x89PNG")
+    (tmp_path / "icon-192.png").write_bytes(b"\x89PNG")
+    (tmp_path / "icon-512.png").write_bytes(b"\x89PNG")
+    (tmp_path / "favicon.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    client = TestClient(server.app)
+    manifest = client.get("/manifest.webmanifest")
+    assert manifest.status_code == 200
+    assert manifest.headers["content-type"].startswith("application/manifest+json")
+    assert "AIIA Studio" in manifest.text
+    assert client.get("/apple-touch-icon.png").status_code == 200
+    assert client.get("/icon-192.png").status_code == 200
+    assert client.get("/icon-512.png").status_code == 200
+    assert client.get("/favicon.svg").status_code == 200
+    assert client.get("/icon-192.png").headers["cache-control"] == "public, max-age=3600"
+
+
+def test_studio_pwa_files_are_absent_without_a_build(tmp_path, monkeypatch):
+    from local_brain.command_center import server
+
+    monkeypatch.setattr(server, "REACT_DIST", tmp_path)
+    response = TestClient(server.app).get("/manifest.webmanifest")
+    assert response.status_code == 404

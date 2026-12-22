@@ -12,7 +12,7 @@ export function ConnectionRecovery() {
   }, [cache])
   const error = useSyncExternalStore(subscribe, snapshot)
   if (!error) return null
-  return <section aria-label="Studio connection" role="alert" className="shrink-0 border-b border-amber-400/20 bg-neutral-900 px-3 py-2 text-sm text-neutral-200 sm:px-6">
+  return <section aria-label="Studio connection" role="alert" className="studio-connection shrink-0 border-b border-amber-400/20 bg-neutral-900 px-3 py-2 text-sm text-neutral-200 sm:px-6">
     <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
       <div><strong>{error.message}</strong><p className="text-xs text-neutral-400">Current service status is unverified. {error.kind === 'session' ? 'Reconnect to check access; sign in if prompted.' : 'Retry, or reconnect to reload this page and check access.'}</p></div>
       <div className="flex gap-2">

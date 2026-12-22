@@ -3,12 +3,27 @@
 /* Body + scrollbar use raw color() lookups against Tailwind's palette so the
    design tokens (design/tokens.json) stay source-of-truth — change a color
    here only by editing tokens.json, not by hardcoding new hex values. */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+html, body, #root {
+  min-height: 100%;
+  overflow-x: clip;
+}
 body {
   margin: 0;
   background: var(--color-neutral-950);
   color: var(--color-neutral-200);
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+@media (max-width: 767px) {
+  .agent-field input,
+  .agent-field textarea,
+  .agent-field select {
+    font-size: 16px;
+  }
 }
 
 ::-webkit-scrollbar { width: 6px; }

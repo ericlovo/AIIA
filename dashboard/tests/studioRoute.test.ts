@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DEFAULT_ROUTE, formatRoute, parseRoute, type StudioRoute } from '../src/console/studioRoute.ts'
+import { DEFAULT_ROUTE, formatRoute, parseRoute, PRIMARY_VIEWS, type StudioRoute } from '../src/console/studioRoute.ts'
 
 test('every route survives a round trip through the URL', () => {
   const routes: StudioRoute[] = [
@@ -39,6 +39,10 @@ test('unknown or malformed addresses are rejected, never guessed', () => {
   for (const hash of ['', '#', '#/', '#/nowhere', '#today', '#/memory?review=bogus', '#/inbox?source=bogus', '#/inbox/extra/segment', '#/today/extra', '#/map/1', '#/agents/%E0%A4%A', '#/record/0', '#/record/1.5', '#/record/9007199254740992', '#/record/not-a-receipt']) {
     assert.equal(parseRoute(hash), null, hash)
   }
+})
+
+test('phone and a future native tab bar share the same primary views', () => {
+  assert.deepEqual([...PRIMARY_VIEWS], ['home', 'assignments', 'bd', 'bots'])
 })
 
 test('an assignment id wins over an agent preset, since they mean different screens', () => {

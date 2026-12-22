@@ -283,7 +283,7 @@ export function WorkBoard({
 
         <div className="overflow-y-auto px-5 py-6 sm:px-7 lg:min-h-0 lg:flex-1">
           <div className="work-list mx-auto max-w-6xl">
-            <div className="mb-4 flex items-center justify-between gap-4">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs font-semibold text-neutral-400">
                 {view === 'assignments' ? `${groups.length} ${groups.length === 1 ? 'group' : 'groups'} · ${laneItems.length} ${laneItems.length === 1 ? 'record' : 'records'}` : 'Artifact routes'}
               </div>
