@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "customer": "Example Digital Health Studio",
+  "bot_ids": ["srg-healthcare"],
+  "tenant_ids": ["synthetic-srg-healthcare"],
+  "reason": "existing customer pipeline",
+  "updated": "2026-12-10",
+  "organizations": [
+    "Example Digital Health Studio, Inc.",
+    "Northwind Wellness Apps LLC"
+  ],
+  "notes": "Placeholder only. Never commit real company or customer names."
+}

@@ -1,7 +1,7 @@
 import { ConnectionError, studioFetch, studioJSON } from '../lib/connection'
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { packetOutcome, outcomeLabel, researchReason, plannedWaiting, providerStatus, scheduleQueueText, ageLabel, heartbeatFresh, publicSource, statusBanner, type BDSnapshot, type Budget } from './bdModel'
+import { packetOutcome, outcomeLabel, researchReason, plannedWaiting, providerStatus, scheduleQueueText, ageLabel, heartbeatFresh, publicSource, statusBanner, laneLabel, type BDSnapshot, type Budget } from './bdModel'
 import { BDScheduleStrip } from './BDScheduleStrip'
 import { BDResearchHistory } from './BDResearchHistory'
 import { BDActivityBoard } from './BDActivityBoard'
@@ -54,7 +54,7 @@ export function BDConductor() {
     if (accessLost) disconnectClients('Reconnect after restoring access to Studio.')
     else if (available) refreshVisible()
   }, [accessLost, available])
-  const topicName = data?.bots.find(bot => bot.id === lane)?.name || 'All topics'
+  const topicName = lane === 'all' ? 'All topics' : laneLabel(data?.bots.find(bot => bot.id === lane), lane)
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     const source = new EventSource('/api/bd/events')
@@ -80,7 +80,7 @@ export function BDConductor() {
     mutationFn: ({ path, body }: { path: string; body: unknown }) => request(path, body),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['bd-snapshot'] }),
   })
-  const botName = (id: string) => data?.bots.find(bot => bot.id === id)?.name ?? id
+  const botName = (id: string) => laneLabel(data?.bots.find(bot => bot.id === id), id)
   const active = data?.jobs.filter(job => ['running', 'leased'].includes(job.state)) ?? []
   const lanePackets = data?.packets.filter(packet => lane === 'all' || packet.bot_id === lane) ?? []
   const packets = lanePackets.filter(packet => outcomeFilter === 'all' || (outcomeFilter === 'supported' ? packetOutcome(packet) === 'supported' : packetOutcome(packet) !== 'supported')).filter(packet => reviewFilter === 'active' ? packet.review_status !== 'dismissed' : packet.review_status === reviewFilter)
@@ -137,6 +137,7 @@ export function BDConductor() {
               <div className="bd-packets">{packets.map(packet => <article key={packet.id} id={`bd-packet-${packet.id}`} tabIndex={-1} className="bd-packet">
                 <div className="bd-packet-meta"><span>{botName(packet.bot_id)}</span><span>{ageLabel(packet.created_at, now)} ago</span></div>
                 <h3>{packet.organization || 'Unnamed research result'}</h3>
+                {packet.offer_fit?.offer && <p className="bd-offer-fit"><strong>{packet.offer_fit.offer}</strong>{packet.offer_fit.reason ? ` — ${packet.offer_fit.reason}` : ''}</p>}
                 <p className="research-signal">{packet.signals[0] || packet.summary}</p>
                 <div className="brief-links">
                   {publicSource(packet.source_url) && <a href={publicSource(packet.source_url)!} target="_blank" rel="noopener noreferrer" aria-label="Open source evidence">Read source <ArrowUpRight size={16}/></a>}
@@ -197,7 +198,7 @@ export function BDConductor() {
         <div className="bd-section-heading"><h2>Research lanes</h2><span className="bd-muted">Bot budgets & completed jobs</span></div>
         <section className="bd-lanes" aria-label="Research lanes">
           {data.bots.filter(bot => lane === 'all' || bot.id === lane).map(bot => <article className={`bd-lane ${lane === bot.id ? 'selected' : ''}`} key={bot.id}>
-            <p className="bd-eyebrow">{bot.tenant_id ? `Tenant · ${bot.tenant_id}` : 'Industry research'}</p><h3>{bot.name}</h3><p className="bd-muted">{bot.segment}</p>
+            <p className="bd-eyebrow">{bot.enabled === false ? 'Disabled lane' : bot.tenant_id ? `Tenant · ${bot.tenant_id}` : 'Industry research'}</p><h3>{laneLabel(bot)}</h3><p className="bd-muted">{bot.segment}{bot.enabled === false ? ' · paused' : ''}</p>
             <dl className="bd-lane-outcomes">{(['queued', 'running', 'completed', 'failed'] as const).map((state, index) => {
               const value = bot.counts[state]
               const peak = Math.max(1, ...Object.values(bot.counts))
@@ -206,6 +207,7 @@ export function BDConductor() {
                 <dd><svg aria-hidden="true" viewBox="0 0 42 34"><path fill={['#a5b7e6', '#78dcca', '#95afff', '#f4ae96'][index]} d={buildSparklineBarSegment(21, 26, 32 - 30 * value / peak, 32, 4)} /></svg>{metric(value)}</dd>
               </div>
             })}</dl>
+            {bot.yield_today && <p className="bd-muted">Today · {bot.yield_today.proposed} proposed · {bot.yield_today.inconclusive} inconclusive · {bot.yield_today.rejected} rejected · {bot.yield_today.failed} failed · {bot.yield_today.accepted} accepted</p>}
             {bot.counts.failed > 0 && <p className="bd-failure">{bot.counts.failed} failed · inspect live feed</p>}
             <details><summary>Bot budget</summary><BudgetReadout budget={bot.budgets} /></details>
           </article>)}

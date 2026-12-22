@@ -20,8 +20,17 @@ Default directory (mode `0700` on the Mini):
 ```
 
 Override with environment variable `AIIA_BD_ICP_DIR` or an optional roster
-config key `icp_dir`. Precedence: `AIIA_BD_ICP_DIR`, then `icp_dir`, then the
-default path. Only files whose `bot_ids` include the bot are loaded.
+`icp_dir`. A per-bot roster `icp_dir` is the private folder itself (files live
+there) and wins for that bot so lanes never share a directory. Shared-root
+precedence is `AIIA_BD_ICP_DIR`, then roster `icp_dir`, then the default path,
+with files under `<root>/<bot_id>/`. A file is loaded only when `bot_ids` is
+**exactly** `[this bot id]`. Files that list any other bot are skipped, never
+merged. Optional `tenant_id` / `tenant_ids` must match the bot's tenant when
+present. Optional `display_name` or `label` is the Studio Research topic name for
+this lane (also accepted on the operator roster copy). Git never stores a real
+client name; healthcare bots fall back to `Healthcare (<bot_id>)`. See
+[BD-SRG-HEALTHCARE.md](BD-SRG-HEALTHCARE.md) for the disabled health-tech
+vendor lane.
 
 ## File shapes (version 1)
 
@@ -46,6 +55,7 @@ default path. Only files whose `bot_ids` include the bot are loaded.
   "version": 1,
   "customer": "Acme Widgets",
   "bot_ids": ["healthcare"],
+  "display_name": "Healthcare (healthcare)",
   "updated": "2026-11-10",
   "source": "operator",
   "buyer_types": {

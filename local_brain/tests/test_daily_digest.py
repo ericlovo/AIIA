@@ -208,6 +208,41 @@ def test_build_digest_with_nothing_still_reads():
     assert "Built-ins failing: none" in body
 
 
+def test_build_digest_includes_per_lane_bd_yield():
+    body = daily_digest.build_digest(
+        date=DATE,
+        agents=[],
+        assignments=[],
+        run_counts={},
+        loops={},
+        tasks=[],
+        inbox_counts={},
+        products=PRODUCTS,
+        customers=[],
+        bd_yield={
+            "healthcare": {
+                "proposed": 1,
+                "inconclusive": 2,
+                "rejected": 0,
+                "failed": 0,
+                "accepted": 1,
+                "enabled": True,
+            },
+            "srg-healthcare": {
+                "proposed": 0,
+                "inconclusive": 0,
+                "rejected": 0,
+                "failed": 0,
+                "accepted": 0,
+                "enabled": False,
+            },
+        },
+    )
+    assert "BD research" in body
+    assert "- healthcare · 1 proposed, 2 inconclusive, 0 rejected, 0 failed, 1 accepted" in body
+    assert "- srg-healthcare · disabled" in body
+
+
 def test_load_loops_tolerates_missing_or_broken_registry(tmp_path):
     assert daily_digest.load_loops(tmp_path / "missing.json") == {}
     broken = tmp_path / "broken.json"

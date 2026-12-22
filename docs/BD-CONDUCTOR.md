@@ -18,7 +18,7 @@ The normal Command Center mounts the same router and starts one worker during ap
 
 `local_brain/command_center/config/bd_roster.v1.json` is the versioned roster:
 
-- Healthcare, PE technical diligence, alumni/associations, and a synthetic SRG client lane.
+- Healthcare, PE technical diligence, alumni/associations, a synthetic SRG client lane, and a **disabled** `srg-healthcare` segment lane (digital-health / health-tech vendors). See [BD-SRG-HEALTHCARE.md](BD-SRG-HEALTHCARE.md).
 - `mode: replay`, `schedule_enabled: false` (the one activation flag), and a
   standing `cadence` in America/Chicago: weekdays 08:00–18:00 every 30 minutes,
   weekends 09:00–17:00 hourly. The worker rotates one eligible bot per slot.
