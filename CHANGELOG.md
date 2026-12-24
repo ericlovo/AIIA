@@ -6,6 +6,13 @@ All notable changes to AIIA are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Tests
+
+- **SubprocessPool and execution chains.** Timeout kills the child, kill_all
+  unblocks a running spawn, the command list is not passed through a shell,
+  and a completed lint/test/security fix auto-approves the matching verify
+  action with inherited files_affected.
+
 ### Changed
 
 - **BD suppression matching strips generic org-type words.** Candidate and
