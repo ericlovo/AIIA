@@ -6,6 +6,7 @@ import os
 import re
 import signal
 import stat
+from contextlib import suppress
 from pathlib import Path
 
 ROOT = Path.home() / ".config" / "managed-leads" / "studio-refill"
@@ -101,10 +102,8 @@ async def run(task_id):
     try:
         output, _ = await asyncio.wait_for(process.communicate(), TIMEOUT)
     except (asyncio.CancelledError, asyncio.TimeoutError) as exc:
-        try:
+        with suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
         await process.wait()
         if isinstance(exc, asyncio.CancelledError):
             raise
