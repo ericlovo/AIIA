@@ -7,9 +7,20 @@ built in-process with a minimal valid-PDF generator.
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
+import httpx
 import pytest
 
-from local_brain.research.fetcher import extract_text, html_to_text, pdf_to_text
+from local_brain.egress import EgressDecision
+from local_brain.research import fetcher as fetcher_mod
+from local_brain.research.fetcher import (
+    extract_text,
+    fetch_url,
+    html_to_text,
+    pdf_to_text,
+    validate_fetch_url,
+)
 
 
 def make_pdf(text: str) -> bytes:
@@ -96,3 +107,140 @@ class TestPdfDetectionPriority:
         # A server mislabels a PDF as text/html; magic bytes should win.
         out = extract_text(make_pdf("real pdf"), "text/html")
         assert "real pdf" in out
+
+
+class TestValidateFetchUrl:
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://en.wikipedia.org/wiki/Paul_Erdos",
+            "http://export.arxiv.org/api/query",
+            "https://arxiv.org/pdf/2301.00001.pdf",
+        ],
+    )
+    def test_allows_http_and_https_public_hosts(self, url):
+        assert validate_fetch_url(url) == url
+
+    @pytest.mark.parametrize(
+        "url,reason",
+        [
+            ("", "url_required"),
+            ("file:///etc/passwd", "url_scheme_not_allowed"),
+            ("gopher://example.com/1", "url_scheme_not_allowed"),
+            ("javascript:alert(1)", "url_scheme_not_allowed"),
+            ("https://user:pass@example.com/x", "url_credentials_not_allowed"),
+            ("https://example.com@127.0.0.1/", "url_credentials_not_allowed"),
+            ("http://127.0.0.1/secret", "url_host_not_allowed"),
+            ("http://localhost/x", "url_host_not_allowed"),
+            ("http://169.254.169.254/latest/meta-data/", "url_host_not_allowed"),
+            ("http://10.0.0.5/internal", "url_host_not_allowed"),
+            ("http://192.168.1.1/", "url_host_not_allowed"),
+            ("http://[::1]/", "url_host_not_allowed"),
+            ("https://metadata.google.internal/", "url_host_not_allowed"),
+            ("http://printer.local/status", "url_host_not_allowed"),
+            ("https://" + "a" * 2100 + ".example.com/", "url_too_long"),
+            ("https://example.com/x\nHost: evil", "url_invalid"),
+        ],
+    )
+    def test_rejects_unsafe_urls(self, url, reason):
+        with pytest.raises(ValueError, match=reason):
+            validate_fetch_url(url)
+
+    def test_strips_surrounding_whitespace(self):
+        assert (
+            validate_fetch_url("  https://en.wikipedia.org/wiki/X  ")
+            == "https://en.wikipedia.org/wiki/X"
+        )
+
+
+@pytest.fixture
+def allow_web_fetch(monkeypatch):
+    monkeypatch.setattr(
+        fetcher_mod,
+        "authorize_egress",
+        AsyncMock(return_value=EgressDecision(True, "test")),
+    )
+
+
+@pytest.mark.asyncio
+async def test_fetch_url_reads_https_body(allow_web_fetch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "en.wikipedia.org"
+        return httpx.Response(
+            200, text="<p>Hello research</p>", headers={"content-type": "text/html"}
+        )
+
+    canonical, text = await fetch_url(
+        "https://en.wikipedia.org/wiki/X",
+        transport=httpx.MockTransport(handler),
+    )
+    assert "Hello research" in text
+    assert canonical.startswith("https://en.wikipedia.org/")
+
+
+@pytest.mark.asyncio
+async def test_fetch_url_rejects_file_scheme_before_egress(monkeypatch):
+    called = AsyncMock(return_value=EgressDecision(True, "should-not-run"))
+    monkeypatch.setattr(fetcher_mod, "authorize_egress", called)
+    with pytest.raises(ValueError, match="url_scheme_not_allowed"):
+        await fetch_url("file:///etc/passwd")
+    called.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_fetch_url_rejects_loopback_before_egress(monkeypatch):
+    called = AsyncMock(return_value=EgressDecision(True, "should-not-run"))
+    monkeypatch.setattr(fetcher_mod, "authorize_egress", called)
+    with pytest.raises(ValueError, match="url_host_not_allowed"):
+        await fetch_url("http://127.0.0.1/secret")
+    called.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_fetch_url_blocks_redirect_to_loopback(allow_web_fetch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "arxiv.org":
+            return httpx.Response(302, headers={"Location": "http://127.0.0.1/secret"})
+        return httpx.Response(200, text="should not fetch")
+
+    with pytest.raises(ValueError, match="url_host_not_allowed"):
+        await fetch_url(
+            "https://arxiv.org/pdf/2301.00001.pdf",
+            transport=httpx.MockTransport(handler),
+        )
+
+
+@pytest.mark.asyncio
+async def test_fetch_url_caps_download_size(allow_web_fetch, monkeypatch):
+    monkeypatch.setattr(fetcher_mod, "_MAX_DOWNLOAD_BYTES", 64)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=b"x" * 200,
+            headers={"content-type": "text/plain"},
+        )
+
+    with pytest.raises(ValueError, match="response_too_large"):
+        await fetch_url(
+            "https://export.arxiv.org/api/query",
+            transport=httpx.MockTransport(handler),
+        )
+
+
+@pytest.mark.asyncio
+async def test_fetch_url_respects_egress_deny(monkeypatch):
+    monkeypatch.setattr(
+        fetcher_mod,
+        "authorize_egress",
+        AsyncMock(return_value=EgressDecision(False, "airgap")),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("must not fetch after egress deny")
+
+    with pytest.raises(RuntimeError, match="egress web.fetch airgap"):
+        await fetch_url(
+            "https://en.wikipedia.org/wiki/X",
+            transport=httpx.MockTransport(handler),
+        )
