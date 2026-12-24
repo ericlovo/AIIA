@@ -9,9 +9,11 @@ bytes, so PDFs served as application/octet-stream are still recognized.
 
 import asyncio
 import io
+import ipaddress
 import logging
 import re
 from html.parser import HTMLParser
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -24,6 +26,17 @@ _BLOCK_TAGS = frozenset(["p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "
 
 _PDF_MAGIC = b"%PDF"
 _PDF_MAX_PAGES = 60  # bound work on large papers; truncation is noted in the text
+_MAX_URL_LEN = 2000
+_MAX_DOWNLOAD_BYTES = 8_000_000
+_MAX_REDIRECTS = 5
+_ALLOWED_SCHEMES = frozenset({"http", "https"})
+_BLOCKED_HOSTS = frozenset(
+    {
+        "localhost",
+        "localhost.localdomain",
+        "metadata.google.internal",
+    }
+)
 
 _HEADERS = {
     "User-Agent": "AIIA-Research/0.5 (autonomous research harness)",
@@ -119,24 +132,108 @@ def extract_text(content: bytes, content_type: str, url: str = "") -> str:
     raise ValueError(f"Unsupported content type: {content_type}")
 
 
-async def fetch_url(url: str, timeout: float = 15.0, max_chars: int = 80_000) -> tuple[str, str]:
+def _blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    ):
+        return True
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return mapped is not None and _blocked_ip(mapped)
+
+
+def validate_fetch_url(url: object) -> str:
+    """Accept an http(s) URL that is safe to pass to httpx.
+
+    Rejects file:// and other schemes, embedded credentials, loopback and
+    private IP literals, and a short list of metadata hostnames. Does not
+    resolve DNS, so a public hostname that later points at a private address
+    is still a gap.
+    """
+    if not isinstance(url, str):
+        raise ValueError("url_required")
+    raw = url.strip()
+    if not raw:
+        raise ValueError("url_required")
+    if len(raw) > _MAX_URL_LEN:
+        raise ValueError("url_too_long")
+    if any(ch in raw for ch in ("\n", "\r", "\x00")):
+        raise ValueError("url_invalid")
+    parsed = urlsplit(raw)
+    if parsed.scheme not in _ALLOWED_SCHEMES:
+        raise ValueError("url_scheme_not_allowed")
+    if parsed.username or parsed.password:
+        raise ValueError("url_credentials_not_allowed")
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host:
+        raise ValueError("url_host_required")
+    if host in _BLOCKED_HOSTS or host.endswith(".localhost") or host.endswith(".local"):
+        raise ValueError("url_host_not_allowed")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and _blocked_ip(ip):
+        raise ValueError("url_host_not_allowed")
+    return raw
+
+
+def _declared_too_large(length: str | None) -> bool:
+    if not length:
+        return False
+    try:
+        return int(length) > _MAX_DOWNLOAD_BYTES
+    except ValueError:
+        return False
+
+
+async def fetch_url(
+    url: str,
+    timeout: float = 15.0,
+    max_chars: int = 80_000,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> tuple[str, str]:
     """
     Fetch a URL and return (canonical_url, plain_text). Raises on failure.
     """
+    checked = validate_fetch_url(url)
     decision = await authorize_egress("web.fetch")
     if not decision.allowed:
         raise RuntimeError(f"egress web.fetch {decision.reason}")
-    async with httpx.AsyncClient(
-        timeout=timeout, follow_redirects=True, headers=_HEADERS
-    ) as client:
-        response = await client.get(url)
-        response.raise_for_status()
 
-    content_type = response.headers.get("content-type", "")
-    canonical_url = str(response.url)
+    async def _on_request(request: httpx.Request) -> None:
+        validate_fetch_url(str(request.url))
+
+    async with (
+        httpx.AsyncClient(
+            timeout=timeout,
+            follow_redirects=True,
+            max_redirects=_MAX_REDIRECTS,
+            headers=_HEADERS,
+            transport=transport,
+            event_hooks={"request": [_on_request]},
+        ) as client,
+        client.stream("GET", checked) as response,
+    ):
+        response.raise_for_status()
+        canonical_url = str(response.url)
+        validate_fetch_url(canonical_url)
+        content_type = response.headers.get("content-type", "")
+        if _declared_too_large(response.headers.get("content-length")):
+            raise ValueError("response_too_large")
+        body = bytearray()
+        async for chunk in response.aiter_bytes(chunk_size=16_384):
+            body.extend(chunk)
+            if len(body) > _MAX_DOWNLOAD_BYTES:
+                raise ValueError("response_too_large")
 
     # Run extraction (HTML stripping / PDF parsing) off the event loop.
-    text = await asyncio.to_thread(extract_text, response.content, content_type, canonical_url)
+    text = await asyncio.to_thread(extract_text, bytes(body), content_type, canonical_url)
 
     if len(text) > max_chars:
         text = text[:max_chars] + f"\n\n[Truncated at {max_chars} chars]"

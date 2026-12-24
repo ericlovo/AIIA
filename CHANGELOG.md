@@ -6,6 +6,14 @@ All notable changes to AIIA are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Security
+
+- **Research fetcher URL checks before download.** `fetch_url` now accepts
+  only `http`/`https`, rejects embedded credentials, loopback and private IP
+  literals, metadata hostnames, and downloads over 8 MB. Redirect hops are
+  checked with the same rules. DNS rebinding of a public hostname is still
+  a gap.
+
 ### Changed
 
 - **BD suppression matching strips generic org-type words.** Candidate and
