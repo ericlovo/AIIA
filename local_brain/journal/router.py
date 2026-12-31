@@ -16,6 +16,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from local_brain.journal.distiller import DistillationError
 from local_brain.journal.pipeline import JournalSession, process_session
 from local_brain.journal.whisper import TranscriptionError
+from local_brain.uploads import read_audio_bytes, safe_audio_filename
 
 logger = logging.getLogger("aiia.journal.router")
 
@@ -45,7 +46,7 @@ async def ingest_audio(
     transcript is still saved (frontmatter shape `tags: [journal, session, raw]`)
     and the response indicates `distilled=false`.
     """
-    audio_bytes = await audio.read()
+    audio_bytes = await read_audio_bytes(audio)
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="empty audio body")
 
@@ -60,13 +61,18 @@ async def ingest_audio(
     else:
         start = datetime.now(tz=timezone.utc).astimezone()
 
+    if language is not None:
+        language = language.strip()[:16] or None
+        if language and not language.replace("-", "").isalpha():
+            raise HTTPException(status_code=400, detail="language must be an ISO-639 code")
+
     session = JournalSession(
         audio_bytes=audio_bytes,
         content_type=audio.content_type or "audio/mp4",
         started_at=start,
-        duration_seconds=max(0, int(duration_seconds)),
+        duration_seconds=max(0, min(int(duration_seconds), 86_400)),
         language=language,
-        source_filename=audio.filename,
+        source_filename=safe_audio_filename(audio.filename),
     )
 
     try:

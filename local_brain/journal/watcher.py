@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from local_brain.journal.pipeline import JournalSession, process_session
+from local_brain.uploads import MAX_AUDIO_BYTES, safe_audio_filename
 
 logger = logging.getLogger("aiia.journal.watcher")
 
@@ -78,7 +79,7 @@ def _is_audio_candidate(path: Path) -> bool:
         size = path.stat().st_size
     except OSError:
         return False
-    if size == 0:
+    if size == 0 or size > MAX_AUDIO_BYTES:
         return False
     # Stability check: if the file is still growing (download in progress),
     # defer until the next tick.
@@ -105,7 +106,11 @@ def _started_at_from(path: Path) -> datetime:
 async def _process_one(path: Path, archive: Path) -> None:
     """Run the pipeline for a single audio file. Move it to archive/ on
     success; leave it in place on failure so the next sweep retries."""
-    logger.info("processing %s (%.1f KB)", path.name, path.stat().st_size / 1024)
+    size = path.stat().st_size
+    if size > MAX_AUDIO_BYTES:
+        logger.warning("skipping %s: %d bytes over %d limit", path.name, size, MAX_AUDIO_BYTES)
+        return
+    logger.info("processing %s (%.1f KB)", path.name, size / 1024)
     audio_bytes = path.read_bytes()
     content_type = _content_type_for(path)
     # We don't actually know the recording's duration from the file alone
@@ -116,7 +121,7 @@ async def _process_one(path: Path, archive: Path) -> None:
         content_type=content_type,
         started_at=_started_at_from(path),
         duration_seconds=0,
-        source_filename=path.name,
+        source_filename=safe_audio_filename(path.name),
     )
     try:
         result = await process_session(session)

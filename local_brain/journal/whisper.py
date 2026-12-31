@@ -20,6 +20,7 @@ from dataclasses import dataclass
 import httpx
 
 from local_brain.egress import authorize_egress
+from local_brain.uploads import safe_audio_filename
 
 logger = logging.getLogger("aiia.journal.whisper")
 
@@ -82,7 +83,7 @@ async def transcribe_audio(
     if not decision.allowed:
         raise TranscriptionError(f"egress groq.whisper {decision.reason}")
     api_key = _resolve_api_key()
-    file_name = filename or "recording.m4a"
+    file_name = safe_audio_filename(filename)
 
     form = {"model": (None, model), "response_format": (None, "json")}
     if language:

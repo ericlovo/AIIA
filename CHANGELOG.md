@@ -6,6 +6,15 @@ All notable changes to AIIA are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **Journal and voice uploads cap size and sanitize filenames.**
+  `POST /v1/journal/ingest` and `POST /v1/voice/transcribe` reject bodies
+  over 25 MB, drop path components and control characters from the
+  uploaded filename, and keep only an allowlisted audio suffix. Journal
+  language must be an ISO-639 code and duration is capped at 24 hours.
+  The iCloud watcher skips files over the same 25 MB limit.
+
 ### Changed
 
 - **BD suppression matching strips generic org-type words.** Candidate and

@@ -10,6 +10,8 @@ import os
 import tempfile
 from pathlib import Path
 
+from local_brain.uploads import safe_audio_filename
+
 logger = logging.getLogger("aiia.voice")
 
 _model = None
@@ -37,7 +39,8 @@ def transcribe_bytes(audio_bytes: bytes, filename: str = "audio.webm") -> dict:
     if model is None:
         return {"text": "", "error": "faster-whisper not installed"}
 
-    suffix = Path(filename).suffix or ".webm"
+    safe_name = safe_audio_filename(filename, default="audio.webm")
+    suffix = Path(safe_name).suffix or ".webm"
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as f:
         f.write(audio_bytes)
         tmp_path = f.name
