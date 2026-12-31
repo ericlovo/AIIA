@@ -181,6 +181,13 @@ def test_watcher_skips_zero_byte(tmp_path):
     assert watcher._is_audio_candidate(empty) is False
 
 
+def test_watcher_skips_oversize_audio(tmp_path, monkeypatch):
+    monkeypatch.setattr("local_brain.journal.watcher.MAX_AUDIO_BYTES", 16)
+    huge = tmp_path / "huge.m4a"
+    huge.write_bytes(b"\x00" * 64)
+    assert watcher._is_audio_candidate(huge) is False
+
+
 def test_watcher_skips_non_audio_extension(tmp_path):
     f = tmp_path / "notes.txt"
     f.write_bytes(b"hello")
