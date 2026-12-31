@@ -6,6 +6,14 @@ All notable changes to AIIA are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Brain API key and unguarded-write tests.** `verify_api_key` is covered
+  when the key is unset, empty, wrong, or matching. CI fails if a new
+  Brain write route ships without the key and without an explicit
+  allowlist update. File-index and research write handlers have HTTP
+  tests for start-once indexing, search bounds, and create/run failures.
+
 ### Changed
 
 - **BD suppression matching strips generic org-type words.** Candidate and
